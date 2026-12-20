@@ -75,8 +75,8 @@ fn enumerate(parts: &[Panel], seq: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
     }
 }
 pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
-    if parts.is_empty() || parts.len() > 16 {
-        return Err("Expected 1–16 TV stand panels".into());
+    if parts.is_empty() || parts.len() > MAX_PARTS {
+        return Err("Expected 1–128 cabinet panels".into());
     }
 
     // Door widths may differ by one micrometre after pitch division.
@@ -86,9 +86,7 @@ pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
             kinds.push(b.blank())
         }
     }
-    if kinds.len() > 5 {
-        return Err("Expected at most five blank sizes".into());
-    }
+
     let mut area = 0;
     for b in parts {
         let [w, h] = b.blank();
@@ -98,7 +96,31 @@ pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
         area += w.0 * h.0
     }
     let mut orders = vec![];
-    if parts.len() <= 10 && kinds.len() <= 3 {
+    if kinds.len() > 5 {
+        for axis in 0..2 {
+            for reverse in [false, true] {
+                let mut ids: Vec<_> = (0..parts.len()).collect();
+                ids.sort_by_key(|&i| {
+                    let dims = parts[i].blank();
+                    (
+                        std::cmp::Reverse(dims[axis]),
+                        if reverse {
+                            -dims[1 - axis].0
+                        } else {
+                            dims[1 - axis].0
+                        },
+                    )
+                });
+                orders.push(ids);
+            }
+        }
+        let mut ids: Vec<_> = (0..parts.len()).collect();
+        ids.sort_by_key(|&i| {
+            let [a, b] = parts[i].blank();
+            std::cmp::Reverse(a.0 * b.0)
+        });
+        orders.push(ids);
+    } else if parts.len() <= 10 && kinds.len() <= 3 {
         enumerate(parts, &mut vec![], &mut orders);
     } else {
         // At most 5! grouped orders. Also try interleaving by decreasing width and height.

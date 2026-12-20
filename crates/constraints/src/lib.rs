@@ -4,6 +4,9 @@ pub fn solve(p: &Project) -> Result<Vec<Panel>, String> {
     if p.version != 1 {
         return Err("Unsupported project version".into());
     }
+    if let Some(layout) = &p.cabinet {
+        return cabinet::solve(p, layout);
+    }
     if !(1..=6).contains(&p.bays)
         || !(mm(400)..=mm(3000)).contains(&p.width)
         || !(mm(250)..=mm(900)).contains(&p.height)
@@ -64,3 +67,4 @@ pub fn solve(p: &Project) -> Result<Vec<Panel>, String> {
     }
     Ok(parts)
 }
+mod cabinet;

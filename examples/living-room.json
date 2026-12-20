@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "width": 2100000,
+  "height": 2200000,
+  "depth": 420000,
+  "bays": 3,
+  "cabinet": {
+    "cells": [
+      {
+        "min": [
+          0,
+          0
+        ],
+        "max": [
+          390000,
+          335000
+        ],
+        "front": "Pair",
+        "shelves": 1
+      },
+      {
+        "min": [
+          390000,
+          0
+        ],
+        "max": [
+          615000,
+          335000
+        ],
+        "front": "Left",
+        "shelves": 1
+      },
+      {
+        "min": [
+          615000,
+          0
+        ],
+        "max": [
+          1000000,
+          335000
+        ],
+        "front": "Pair",
+        "shelves": 1
+      },
+      {
+        "min": [
+          0,
+          335000
+        ],
+        "max": [
+          390000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          335000
+        ],
+        "max": [
+          615000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          335000
+        ],
+        "max": [
+          1000000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          510000
+        ],
+        "max": [
+          390000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          510000
+        ],
+        "max": [
+          615000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          510000
+        ],
+        "max": [
+          1000000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          670000
+        ],
+        "max": [
+          390000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          670000
+        ],
+        "max": [
+          615000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          670000
+        ],
+        "max": [
+          1000000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          830000
+        ],
+        "max": [
+          390000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          830000
+        ],
+        "max": [
+          615000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          830000
+        ],
+        "max": [
+          1000000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      }
+    ],
+    "bracket_cents": 45
+  },
+  "doors": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ],
+  "ornament": "Plain",
+  "kit_cents": 1200,
+  "thickness": 22000,
+  "kerf": 3200,
+  "sheet": [
+    2440000,
+    1220000
+  ],
+  "finish": "Ivory",
+  "supplier": "Local",
+  "sku": "PLY-IVORY-22",
+  "sheet_cents": 9500,
+  "screw_cents": 8
+}

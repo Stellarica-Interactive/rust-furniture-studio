@@ -2,7 +2,7 @@ use std::{env, path::Path, process::ExitCode};
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if matches!(args.as_slice(), [flag] if flag=="--help" || flag=="-h") {
-        println!("Usage: cli [project.json [offer.json]] NEW_OUTPUT_DIRECTORY");
+        println!("Usage: cli [--cabinet | project.json [offer.json]] NEW_OUTPUT_DIRECTORY");
         return Ok(());
     }
     let (project, out) = match args.as_slice() {
@@ -11,8 +11,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             out,
         ),
         [out] => (model::Project::default(), out),
+        [preset, out] if preset == "--cabinet" => (model::Project::living_room(), out),
         [input, out] => (exchange::load(Path::new(input))?, out),
-        _ => return Err("Usage: cli [project.json [offer.json]] NEW_OUTPUT_DIRECTORY".into()),
+        _ => {
+            return Err(
+                "Usage: cli [--cabinet | project.json [offer.json]] NEW_OUTPUT_DIRECTORY".into(),
+            );
+        }
     };
     let plan = manufacturing::plan(&project)?;
     exchange::export(Path::new(out), &plan)?;

@@ -21,7 +21,24 @@ fn export_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let pdf = fs::read(output.join("manual.pdf"))?;
     assert!(pdf.starts_with(b"%PDF-"));
     let model: gltf_json::Root = serde_json::from_slice(&fs::read(output.join("stand.gltf"))?)?;
-    assert_eq!(model.nodes.len(), a.parts.len());
+    assert_eq!(model.nodes.len(), a.parts.len() + a.screws);
+    assert_eq!(
+        model
+            .nodes
+            .iter()
+            .filter(|n| n.mesh.is_some_and(|id| id.value() == 0))
+            .count(),
+        a.parts.len()
+    );
+    assert_eq!(
+        model
+            .nodes
+            .iter()
+            .filter(|n| n.mesh.is_some_and(|id| id.value() == 2))
+            .count(),
+        a.screws
+    );
+    assert_eq!(model.meshes[2].primitives.len(), 2);
     assert_eq!(model.nodes[0].name.as_deref(), Some("Base"));
     let mut edges = 0;
     for i in 1..=a.layout.sheets {
@@ -116,6 +133,25 @@ fn six_door_packet() -> Result<(), Box<dyn std::error::Error>> {
         p.ornament.lines().len() * 2
     );
     let gltf: gltf_json::Root = serde_json::from_slice(&fs::read(output.join("stand.gltf"))?)?;
+    let count = |name: &str| {
+        gltf.nodes
+            .iter()
+            .filter(|n| n.name.as_deref() == Some(name))
+            .count()
+    };
+    assert_eq!(count("Hinge pin"), plan.hinges);
+    assert_eq!(count("Moving hinge screw"), plan.hinges * 2);
+    assert_eq!(count("Fixed hinge screw"), plan.hinges * 2);
+    assert_eq!(count("Pull screw"), plan.kits);
+    for channel in &gltf.animations[0].channels {
+        let pivot = &gltf.nodes[channel.target.node.value()];
+        let children = pivot.children.as_ref().unwrap();
+        let moving = children
+            .iter()
+            .filter(|id| gltf.nodes[id.value()].name.as_deref() == Some("Moving hinge screw"))
+            .count();
+        assert_eq!(moving, 4);
+    }
     assert_eq!(gltf.animations[0].channels.len(), 6);
     assert_eq!(gltf.animations[0].samplers.len(), 6);
     Ok(())

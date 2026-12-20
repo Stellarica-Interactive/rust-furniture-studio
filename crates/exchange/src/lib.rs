@@ -28,13 +28,17 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
     save(&dir.join("project.json"), p)?;
     let mut cuts = String::from("panel,grain_mm,cross_mm,thickness_mm,sheet,x_mm,y_mm\n");
     let mut drill = String::from(
-        "step,through,into,face,x_from_cabinet_left_mm,from_front_or_base_for_rear_mm\n",
+        "step,through,into,face,x_from_cabinet_left_mm,from_front_or_back_panel_bottom_mm\n",
     );
     let mut pages = vec![];
+    let mut diagrams = vec![];
     let mut first = vec![
         format!(
-            "TV stand   /   {} x {} x {} mm   (W x H x D)",
-            p.width, p.height, p.depth
+            "{}   /   {} x {} x {} mm   (W x H x D)",
+            p.title(),
+            p.width,
+            p.height,
+            p.depth
         ),
         format!(
             "{} sheets of {}   /   {} x {}   /   kerf {}",
@@ -79,15 +83,62 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
         "Check stock thickness, span, loading and anti-tip restraint before use. No load rating."
             .into(),
     ]);
-    pages.push(first);
+    if let Some(c) = &p.cabinet {
+        first.push(format!(
+            "{} angle brackets including fixings. See connection and placement schedules.",
+            a.brackets
+        ));
+        first.push(format!(
+            "{} hinges, {} pulls. Kit price includes all hinges for each leaf.",
+            a.hinges, a.kits
+        ));
+        first.push(
+            "Verify anchorage, wall support and door ratings with your installer before use."
+                .into(),
+        );
+        let mut positions =
+            String::from("panel,x_left_mm,y_bottom_mm,z_rear_mm,width_mm,height_mm,depth_mm\n");
+        let mut joints = String::from("step,panel,end,support,from_panel_front_mm\n");
+        let mut schedule = vec![format!(
+            "Panel origins   /   {} openings   /   mm from cabinet left, bottom, rear",
+            c.cells.len()
+        )];
+        for b in &a.parts {
+            let [x, y, z] = b.origin;
+            let [w, h, d] = b.size;
+            positions.push_str(&format!("{},{x},{y},{z},{w},{h},{d}\n", b.name));
+            schedule.push(format!("{}    X {x}    Y {y}    Z {z}", b.name));
+        }
+        schedule.push("Angle brackets   /   offsets from board front. Transfer fixing holes from actual bracket.".into());
+        for (i, s) in a.graph.steps.iter().enumerate() {
+            for link in &s.connections {
+                let (b, support) = (&a.parts[link.panel].name, &a.parts[link.support].name);
+                let [lo, hi] = link.offsets;
+                for at in link.offsets {
+                    joints.push_str(&format!("{},{b},{},{support},{at}\n", i + 1, link.end));
+                }
+                schedule.push(format!(
+                    "Step {}    {b} {} to {support}    {lo}, {hi} mm",
+                    i + 1,
+                    link.end
+                ));
+            }
+        }
+        fs::write(dir.join("placements.csv"), positions)?;
+        fs::write(dir.join("brackets.csv"), joints)?;
+        first.extend(schedule);
+    }
+    pages.extend(first.chunks(48).map(|p| p.to_vec()));
+    diagrams.resize(pages.len(), None);
     for (i, s) in a.graph.steps.iter().enumerate() {
         if s.joints.is_empty() {
             continue;
         }
-        let mut lines =
-            vec![format!("Step {}    /    {}",i+1,a.manual.steps[i]),
- "All dimensions in mm. X always measured from the cabinet's left as seen from FRONT.".into(),
- "On rear face measure up from base. On top and underside measure back from front.".into()];
+        let mut lines = vec![
+            format!("Step {}    /    {}", i + 1, a.manual.steps[i]),
+            "All dimensions in mm. X always measured from the cabinet's left as seen from FRONT.".into(),
+            "On rear face measure up from that panel bottom. On top and underside measure back from front.".into(),
+        ];
         for j in &s.joints {
             let from = &a.parts[j.through].name;
             let into = &a.parts[j.into].name;
@@ -100,17 +151,30 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
                 lines.push(format!("      {x}, {y}"))
             }
         }
-        pages.push(lines);
+        for chunk in lines.chunks(40) {
+            diagrams.push((lines.len() <= 40).then_some(i));
+            pages.push(chunk.to_vec());
+        }
     }
     if a.kits > 0 {
-        pages.push(fronts(dir, a)?);
+        pages.extend(fronts(dir, a)?.chunks(48).map(|p| p.to_vec()));
     }
     fs::write(dir.join("cuts.csv"), cuts)?;
     fs::write(dir.join("drilling.csv"), drill)?;
+    let mut handle_list = String::new();
+    for step in &a.graph.steps {
+        if let Some(f) = &step.fittings {
+            handle_list.push_str(&format!(
+                "{}  /  {}\n",
+                a.parts[step.part].name,
+                f.pull.handle.description()
+            ));
+        }
+    }
     fs::write(
         dir.join("order.txt"),
         format!(
-            "{}\n{} sheets {} x {} mm @ {} cents\n{} x {} @ {} cents\n{} door kits (2 face hinges, pull and fixings each) @ {} cents\nTotal {} cents\n",
+            "{}\n{} sheets {} x {} mm @ {} cents\n{} x {} @ {} cents\n{} door kits ({} hinges in total, one pull per door and fixings) @ {} cents\n{} angle brackets with fixings @ {} cents\nTotal {} cents\n{handle_list}",
             a.quote.item,
             a.layout.sheets,
             p.sheet[0],
@@ -120,18 +184,21 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
             FASTENER,
             p.screw_cents,
             a.kits,
+            a.hinges,
             p.kit_cents,
+            a.brackets,
+            p.cabinet.as_ref().map_or(0, |c| c.bracket_cents),
             a.quote.cents
         ),
     )?;
-    fs::write(dir.join("manual.pdf"), pdf(pages, a))?;
+    fs::write(dir.join("manual.pdf"), pdf(pages, a, &diagrams))?;
     fs::write(dir.join("stand.gltf"), gltf(a)?)?;
     for sheet in 0..a.layout.sheets {
         drawing(dir, a, sheet)?
     }
     Ok(())
 }
-fn pdf(pages: Vec<Vec<String>>, a: &Plan) -> Vec<u8> {
+fn pdf(pages: Vec<Vec<String>>, a: &Plan, diagrams: &[Option<usize>]) -> Vec<u8> {
     use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
     let mut doc = Pdf::new();
     let tree = Ref::new(2);
@@ -177,9 +244,8 @@ fn pdf(pages: Vec<Vec<String>>, a: &Plan) -> Vec<u8> {
         }
         // Every fastened step has a single through panel, with coordinates in the
         // marked cabinet frame. Do not mirror the rear when laying out the holes.
-        if let Some(step) = i
-            .checked_sub(1)
-            .and_then(|n| a.graph.steps.iter().filter(|s| !s.joints.is_empty()).nth(n))
+        if let Some(Some(id)) = diagrams.get(i)
+            && let Some(step) = a.graph.steps.get(*id)
         {
             let panel = &a.parts[step.joints[0].through];
             let [w, h] = panel.blank().map(|u| u.0 as f32);
@@ -199,7 +265,7 @@ fn pdf(pages: Vec<Vec<String>>, a: &Plan) -> Vec<u8> {
                 .fill_nonzero();
             }
             let edge = if panel.role == Role::Back {
-                "base"
+                "panel bottom"
             } else {
                 "front"
             };
@@ -295,29 +361,56 @@ fn gltf(a: &Plan) -> Result<Vec<u8>> {
     animated::encode(a, bytes, metres)
 }
 mod animated;
+mod fasteners;
 
 fn fronts(dir: &Path, a: &Plan) -> Result<Vec<String>> {
     use svg::node::element::{Circle, Line};
     let mut csv = String::from(
-        "panel,hand,support,axis_x_from_cabinet_left_mm,lower_from_door_bottom_mm,upper_from_door_bottom_mm,pull_x_from_door_left_mm,pull_y_from_door_bottom_mm\n",
+        "panel,hand,support,axis_x_from_cabinet_left_mm,lower_from_door_bottom_mm,upper_from_door_bottom_mm,pull_x_from_door_left_mm,pull_y_from_door_bottom_mm,all_stations_mm,handle,bolt_centres_mm\n",
     );
-    let mut page=vec![
-        format!("Door hardware   /   {} face hinges, {} pulls, matching fixings",a.kits*2,a.kits),
-        format!("Front finish: {:?}. Apply artwork before fitting hardware.",a.project.ornament),
+    let mut page = vec![
+        format!(
+            "Door hardware   /   {} face hinges, {} pulls, matching fixings",
+            a.hinges, a.kits
+        ),
+        format!(
+            "Front finish: {:?}. Apply artwork before fitting hardware.",
+            a.project.ornament
+        ),
         "Use 3 mm spacers all around. Mark hinge centres up from each door bottom.".into(),
-        "Axis midway across reveal, 2 mm forward of face. X from cabinet left as seen from front.".into(),
-        "Use actual hinge and pull templates for pilot locations and depths. Use kit screws.".into(),
-        "Pull coordinates start at the lower left of each door. Check 90 degree swing before loading.".into(),
+        "Axis midway across reveal, 2 mm forward of face. X from cabinet left as seen from front."
+            .into(),
+        "Use actual hinge and pull templates for pilot locations and depths. Use kit screws."
+            .into(),
+        format!(
+            "Bolt X Y from door lower left in mm. Check {} degree swing before loading.",
+            a.swing_limit
+        ),
     ];
     let lines = a.project.ornament.lines();
     for step in &a.graph.steps {
         let Some(f) = &step.fittings else { continue };
         let b = &a.parts[step.part];
         let support = &a.parts[f.support].name;
-        let [lo, hi] = f.stations;
-        let [x, y] = f.pull;
+        let lo = f.stations[0];
+        let hi = f.stations[f.stations.len() - 1];
+        let stations = f
+            .stations
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let [x, y] = f.pull.centre;
+        let bolts = f
+            .pull
+            .holes
+            .iter()
+            .map(|[u, v]| format!("{u} {v}"))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let handle = f.pull.handle.description();
         csv.push_str(&format!(
-            "{},{:?},{support},{},{lo},{hi},{x},{y}\n",
+            "{},{:?},{support},{},{lo},{hi},{x},{y},{stations},{handle},{bolts}\n",
             b.name, f.hand, f.pivot_x
         ));
         page.extend([
@@ -326,9 +419,10 @@ fn fronts(dir: &Path, a: &Plan) -> Result<Vec<String>> {
                 "{}  /  {:?} on {support}  /  axis X {} mm",
                 b.name, f.hand, f.pivot_x
             ),
-            format!("Hinge heights {lo}, {hi} mm. Pull centre {x}, {y} mm."),
+            format!("Hinge heights {stations} mm. Pull centre {x}, {y} mm."),
+            format!("{handle}   /   Bolts {bolts}"),
         ]);
-        let [w, h] = b.blank();
+        let [w, h, _] = b.size;
         let mut svg = svg::Document::new()
             .set("width", format!("{w}mm"))
             .set("height", format!("{h}mm"))
@@ -348,14 +442,16 @@ fn fronts(dir: &Path, a: &Plan) -> Result<Vec<String>> {
                 );
             }
         }
-        svg = svg.add(
-            Circle::new()
-                .set("id", "pull-centre")
-                .set("cx", x.to_string())
-                .set("cy", (h - y).to_string())
-                .set("r", 1)
-                .set("fill", "#bd2626"),
-        );
+        for (index, &[x, y]) in f.pull.holes.iter().enumerate() {
+            svg = svg.add(
+                Circle::new()
+                    .set("id", format!("pull-centre-{}", index + 1))
+                    .set("cx", x.to_string())
+                    .set("cy", (h - y).to_string())
+                    .set("r", 1)
+                    .set("fill", "#bd2626"),
+            );
+        }
         svg::save(
             dir.join(format!("{}.svg", b.name.to_lowercase().replace(' ', "-"))),
             &svg,

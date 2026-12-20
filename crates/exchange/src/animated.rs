@@ -16,6 +16,7 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
     let mut nodes = vec![];
     let mut roots = vec![];
     let mut channels = vec![];
+    let mut screw_id = 0;
     let mut samplers = vec![];
     let mut views = vec![
         json!({"buffer":0,"byteLength":96,"target":34962}),
@@ -35,6 +36,22 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
     }
     for s in &a.graph.steps {
         let b = &a.parts[s.part];
+        for joint in &s.joints {
+            let board = &a.parts[joint.through];
+            for centre in joint.head_centres(board) {
+                screw_id += 1;
+                let position = std::array::from_fn(|i| m(board.origin[i] + centre[i]));
+                roots.push(push(
+                    &mut nodes,
+                    fasteners::screw(
+                        format!("Case screw {screw_id} - {}", board.name),
+                        position,
+                        joint.face.normal(),
+                        m(manufacturing::HEAD_RADIUS),
+                    ),
+                ));
+            }
+        }
         let [x, y, z] = b.origin.map(m);
         let [w, h, d] = b.size.map(m);
         let mut panel = json!({"mesh":0,"name":b.name,"translation":[x,y,z],"scale":[w,h,d]});
@@ -47,8 +64,35 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
         panel["translation"] = json!([dx, 0., -d - 0.002]);
         let mut children = vec![push(&mut nodes, panel)];
         let left = f.hand == Hand::Left;
-        for station in f.stations {
+        for &station in &f.stations {
             let sy = m(station) - 0.015;
+            let sign = if left { 1. } else { -1. };
+            roots.push(push(
+                &mut nodes,
+                json!({"name":"Hinge pin","mesh":3,"translation":[px,y+m(station),z+d+0.002]}),
+            ));
+            for dy in manufacturing::PLATE_OFFSETS {
+                let level = m(station + dy);
+                let radius = m(manufacturing::PLATE_RADIUS);
+                roots.push(push(
+                    &mut nodes,
+                    fasteners::screw(
+                        "Fixed hinge screw".into(),
+                        [px - sign * 0.006, y + level, z + d + 0.004],
+                        [0, 0, 1],
+                        radius,
+                    ),
+                ));
+                children.push(push(
+                    &mut nodes,
+                    fasteners::screw(
+                        "Moving hinge screw".into(),
+                        [sign * 0.009, level, 0.002],
+                        [0, 0, 1],
+                        radius,
+                    ),
+                ));
+            }
             roots.push(push(
                 &mut nodes,
                 metal(
@@ -64,13 +108,24 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
                 ),
             ));
         }
-        children.push(push(
-            &mut nodes,
-            metal(
-                [dx + m(f.pull[0]) - 0.008, m(f.pull[1]) - 0.008, -0.002],
-                [0.016, 0.016, 0.010],
-            ),
-        ));
+        for piece in &f.pull.pieces {
+            let [sx, sy, sz] = piece.size.map(m);
+            let [u, v, r] = piece.centre.map(m);
+            let translation = [dx + u - sx * 0.5, v - sy * 0.5, r - 0.002 - sz * 0.5];
+            let mesh = 4 + 2 * f.pull.handle.finish.index() + usize::from(piece.round);
+            children.push(push(&mut nodes,json!({"name":f.pull.handle.description(),"mesh":mesh,"translation":translation,"scale":[sx,sy,sz]})));
+        }
+        for &[u, v] in &f.pull.holes {
+            children.push(push(
+                &mut nodes,
+                fasteners::screw(
+                    "Pull screw".into(),
+                    [dx + m(u), m(v), -d - 0.002],
+                    [0, 0, -1],
+                    m(manufacturing::HEAD_RADIUS),
+                ),
+            ));
+        }
         for [x1, y1, x2, y2] in a.project.ornament.lines() {
             let u = w * f64::from(x2 - x1) / 1000.;
             let v = h * f64::from(y2 - y1) / 1000.;
@@ -97,7 +152,10 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
             json!({"bufferView":view,"componentType":5126,"count":times.len(),"type":"VEC4"}),
         );
         for fraction in [0f32, 0.1, 0.5, 0.9, 1., 1., 0.9, 0.5, 0.1, 0.] {
-            let t = fraction * std::f32::consts::FRAC_PI_4 * if left { -1. } else { 1. };
+            let t = fraction
+                * f32::from(a.swing_limit).to_radians()
+                * 0.5
+                * if left { -1. } else { 1. };
             for value in [0., t.sin(), 0., t.cos()] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
@@ -105,6 +163,7 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
         channels.push(json!({"sampler":samplers.len(),"target":{"node":pivot,"path":"rotation"}}));
         samplers.push(json!({"input":2,"output":view,"interpolation":"LINEAR"}));
     }
+    let meshes = fasteners::meshes(&mut bytes, &mut views, &mut accessors, a.kits > 0);
     let [r, g, b] = a.stock.color;
     let animations = if channels.is_empty() {
         vec![]
@@ -116,8 +175,12 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
     "buffers":[{"byteLength":bytes.len(),"uri":format!("data:application/octet-stream;base64,{}",BASE64_STANDARD.encode(bytes))}],
     "bufferViews":views,"accessors":accessors,
     "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[r,g,b,1.0],"metallicFactor":0.0,"roughnessFactor":a.stock.roughness}},
-    {"pbrMetallicRoughness":{"baseColorFactor":[1.,0.59,0.13,1.],"metallicFactor":0.7,"roughnessFactor":0.3}}],
-    "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]},{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}]
+    {"pbrMetallicRoughness":{"baseColorFactor":[1.,0.59,0.13,1.],"metallicFactor":0.7,"roughnessFactor":0.3}},
+    {"name":"Steel","pbrMetallicRoughness":{"baseColorFactor":[0.56,0.61,0.65,1.],"metallicFactor":0.82,"roughnessFactor":0.32}},
+    {"name":"Drive recess","pbrMetallicRoughness":{"baseColorFactor":[0.02,0.02,0.02,1.],"metallicFactor":0.2,"roughnessFactor":0.6}},
+    {"name":"Nickel","pbrMetallicRoughness":{"baseColorFactor":[0.72,0.73,0.71,1.],"metallicFactor":0.82,"roughnessFactor":0.3}},
+    {"name":"Black","pbrMetallicRoughness":{"baseColorFactor":[0.035,0.035,0.035,1.],"metallicFactor":0.45,"roughnessFactor":0.42}}],
+    "meshes":meshes
     }))?;
     Ok(serde_json::to_vec_pretty(&root)?)
 }

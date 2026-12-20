@@ -1,4 +1,4 @@
-pub use joinery::FASTENER;
+pub use joinery::{FASTENER, HEAD_RADIUS, PLATE_OFFSETS, PLATE_RADIUS};
 use model::*;
 pub struct Plan {
     pub project: Project,
@@ -10,17 +10,35 @@ pub struct Plan {
     pub manual: instructions::Manual,
     pub screws: usize,
     pub kits: usize,
+    pub hinges: usize,
+    pub brackets: usize,
+    pub swing_limit: u8,
 }
 pub fn plan(p: &Project) -> Result<Plan, String> {
     let parts = constraints::solve(p)?;
     let stock = materials::stock(p)?;
-    let graph = assembly::build(&parts, joinery::joints(p, &parts))?;
+    let mut graph = assembly::build(&parts, joinery::joints(p, &parts))?;
+    let swing_limit = configure_handles(p, &parts, &mut graph)?;
     let manual = instructions::generate(&parts, &graph);
     let layout = cutting::optimize(p, &parts)?;
     let screws = graph.steps.iter().map(|s| s.screws()).sum();
     let kits = graph.steps.iter().filter(|s| s.fittings.is_some()).count();
+    let brackets = graph
+        .steps
+        .iter()
+        .map(|s| s.connections.len() * 2)
+        .sum::<usize>();
+    let hinges = graph
+        .steps
+        .iter()
+        .filter_map(|s| s.fittings.as_ref())
+        .map(|f| f.stations.len())
+        .sum();
     let mut quote = supplier::quote(p, &stock, layout.sheets, screws)?;
     quote.cents += kits as u64 * u64::from(p.kit_cents);
+    if let Some(c) = &p.cabinet {
+        quote.cents += brackets as u64 * u64::from(c.bracket_cents);
+    }
     Ok(Plan {
         project: p.clone(),
         parts,
@@ -31,7 +49,56 @@ pub fn plan(p: &Project) -> Result<Plan, String> {
         manual,
         screws,
         kits,
+        hinges,
+        brackets,
+        swing_limit,
     })
+}
+fn configure_handles(
+    p: &Project,
+    parts: &[Panel],
+    graph: &mut assembly::Graph,
+) -> Result<u8, String> {
+    let mut solids = parts.len();
+    for s in &mut graph.steps {
+        let Some(f) = &mut s.fittings else { continue };
+        let b = &parts[s.part];
+        let handle = match b.role {
+            Role::Front { opening, .. } => p
+                .cabinet
+                .as_ref()
+                .and_then(|c| c.cells[opening].handle)
+                .unwrap_or(p.handle),
+            _ => p.handle,
+        };
+        f.pull = joinery::Pull::new(handle, b.size[0], b.size[1], f.hand)
+            .map_err(|e| format!("{}: {e}", b.name))?;
+        solids += 2 * f.stations.len() + f.pull.pieces.len();
+    }
+    if solids > MAX_SOLIDS {
+        return Err("Too many handle and panel solids. Use simpler pulls or fewer doors.".into());
+    }
+    let mut limit = 90;
+    for s in &graph.steps {
+        let Some(f) = &s.fittings else { continue };
+        let b = &parts[s.part];
+        if graph.steps.iter().any(|other| {
+            let Some(g) = &other.fittings else {
+                return false;
+            };
+            let c = &parts[other.part];
+            g.support == f.support
+                && g.hand != f.hand
+                && b.origin[1] < c.origin[1] + c.size[1]
+                && c.origin[1] < b.origin[1] + b.size[1]
+        }) {
+            limit = limit.min(f.pull.shared_limit(f.pivot_x - b.origin[0]));
+        }
+    }
+    if limit == 0 {
+        return Err("Handles share a swing path. Change hinge side or pull.".into());
+    }
+    Ok(limit)
 }
 #[cfg(test)]
 mod tests {

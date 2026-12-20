@@ -6,6 +6,7 @@ pub struct Step {
     pub part: usize,
     pub fittings: Option<joinery::Fittings>,
     pub joints: Vec<Joint>,
+    pub connections: Vec<joinery::Connection>,
     pub offset: [i32; 3],
 }
 impl Step {
@@ -50,21 +51,26 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
         let offset = match p.role {
             Role::Bottom => [0, -1, 0],
             Role::Back => [0, 0, -1],
-            Role::Door { .. } => {
+            Role::Shelf | Role::Divider => {
+                requires[i].extend(parts.iter().enumerate().filter_map(|(id, b)| {
+                    matches!(b.role, Role::Top | Role::Bottom | Role::Upright).then_some(id)
+                }));
+                [0, 0, 1]
+            }
+            Role::Front { .. } | Role::Door { .. } => {
                 let hardware = joinery::fittings(p).ok_or("Missing door hardware")?;
                 if !matches!(
                     parts.get(hardware.support).map(|p| p.role),
-                    Some(Role::Upright)
+                    Some(Role::Upright | Role::Divider)
                 ) {
                     return Err("Missing hinge support".into());
                 }
                 requires[i].push(hardware.support);
-                requires[i].push(
-                    parts
-                        .iter()
-                        .position(|b| b.role == Role::Back)
-                        .ok_or("Missing back")?,
-                );
+                for (id, b) in parts.iter().enumerate() {
+                    if b.role == Role::Back {
+                        requires[i].push(id)
+                    }
+                }
                 [0, 0, 1]
             }
             _ => [0, 1, 0],
@@ -74,7 +80,7 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
             if i == k {
                 continue;
             }
-            if p.role == Role::Back && q.role == Role::Top {
+            if p.role == Role::Back && matches!(q.role, Role::Top | Role::Shelf | Role::Divider) {
                 requires[i].push(k)
             }
             // A blocker on the outward ray must be installed later. Touching edges slide freely.
@@ -95,11 +101,59 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
             }
         }
     }
-    let steps = order(&requires)?
+    let sequence = order(&requires)?;
+    let mut fixings = vec![vec![]; parts.len()];
+    let mut rank = vec![0; parts.len()];
+    for (n, &id) in sequence.iter().enumerate() {
+        rank[id] = n;
+    }
+    for c in joinery::connections(parts)? {
+        let last = if rank[c.panel] > rank[c.support] {
+            c.panel
+        } else {
+            c.support
+        };
+        fixings[last].push(c);
+    }
+    // Stagger face hinges on shared dividers, including mismatched leaf heights.
+    // Keep at least 32 mm between centres for the 30 mm plates.
+    let mut occupied = vec![Vec::<Um>::new(); parts.len()];
+    let mut hardware = vec![None; parts.len()];
+    for &part in &sequence {
+        if let Some(mut f) = joinery::fittings(&parts[part]) {
+            let b = &parts[part];
+            let used = &mut occupied[f.support];
+            let mut last = mm(-12);
+            for station in &mut f.stations {
+                let target = *station;
+                let location = (0..=120)
+                    .flat_map(|d| [target + mm(d), target - mm(d)])
+                    .find(|&v| {
+                        v >= last + mm(32)
+                            && v <= b.size[1] - mm(20)
+                            && used
+                                .iter()
+                                .all(|u| ((b.origin[1] + v).0 - u.0).abs() >= 32000)
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "Hinge conflict at {}. Change hinge side or resize the opening.",
+                            b.name
+                        )
+                    })?;
+                *station = location;
+                last = location;
+                used.push(b.origin[1] + location);
+            }
+            hardware[part] = Some(f);
+        }
+    }
+    let steps = sequence
         .into_iter()
         .map(|part| Step {
             part,
-            fittings: joinery::fittings(&parts[part]),
+            connections: std::mem::take(&mut fixings[part]),
+            fittings: hardware[part].take(),
             joints: std::mem::take(&mut ops[part]),
             offset: directions[part],
         })

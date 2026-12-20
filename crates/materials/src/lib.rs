@@ -14,6 +14,7 @@ pub fn stock(p: &Project) -> Result<Stock, String> {
         return Err("Sheet sides must be 200–6000 mm and kerf 0–10 mm".into());
     }
     let (color, roughness) = match p.finish {
+        Finish::Ivory => ([0.87, 0.82, 0.71], 0.72),
         Finish::Oak => ([0.64, 0.36, 0.15], 0.48),
         Finish::Walnut => ([0.22, 0.085, 0.04], 0.37),
         Finish::Birch => ([0.84, 0.67, 0.43], 0.6),

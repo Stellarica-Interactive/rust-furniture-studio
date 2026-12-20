@@ -1,3 +1,5 @@
+mod layout;
+mod preview;
 use eframe::egui::{self, *};
 use geometry::{Vec2 as V2, Vec3};
 use manufacturing::{Plan, plan};
@@ -6,6 +8,49 @@ use renderer::{Camera, Scene};
 use rfd::FileDialog;
 const TEAL: Color32 = Color32::from_rgb(12, 104, 96);
 const INK: Color32 = Color32::from_rgb(27, 48, 57);
+
+fn handle_controls(ui: &mut Ui, handle: &mut Handle) {
+    ui.horizontal(|ui| {
+        ui.label("Style");
+        ComboBox::from_id_salt("style")
+            .selected_text(handle.style.label())
+            .show_ui(ui, |ui| {
+                for style in [
+                    PullStyle::Square,
+                    PullStyle::Round,
+                    PullStyle::TBar,
+                    PullStyle::Bridge,
+                    PullStyle::Deco,
+                ] {
+                    ui.selectable_value(&mut handle.style, style, style.label());
+                }
+            });
+    });
+    ui.horizontal_wrapped(|ui| {
+        for finish in [Metal::Brass, Metal::Nickel, Metal::Black] {
+            ui.selectable_value(&mut handle.finish, finish, format!("{finish:?}"));
+        }
+    });
+    if handle.style.two_bolts() || handle.style == PullStyle::TBar {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut handle.horizontal, false, "Vertical");
+            ui.selectable_value(&mut handle.horizontal, true, "Horizontal");
+        });
+    }
+    if handle.style.two_bolts() {
+        ui.horizontal(|ui| {
+            ui.label("Bolt centres");
+            ComboBox::from_id_salt("pitch")
+                .selected_text(format!("{} mm", handle.pitch))
+                .show_ui(ui, |ui| {
+                    for pitch in [32, 64, 96, 128, 160, 192, 256, 320, 480, 640] {
+                        ui.selectable_value(&mut handle.pitch, mm(pitch), format!("{pitch} mm"));
+                    }
+                });
+        });
+    }
+}
+
 fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
@@ -25,7 +70,7 @@ fn main() -> eframe::Result {
             style.selection.stroke = Stroke::new(1., TEAL);
             style.override_text_color = Some(INK);
             cc.egui_ctx.set_visuals(style);
-            Ok(Box::new(Studio::new(Project::default())))
+            Ok(Box::new(Studio::new(Project::living_room())))
         }),
     )
 }
@@ -42,10 +87,13 @@ struct Swing {
     repeat: bool,
 }
 impl Swing {
-    fn controls(&mut self, ui: &mut Ui, dt: f32) {
+    fn controls(&mut self, ui: &mut Ui, dt: f32, limit: u8) {
+        let max = f32::from(limit);
+        self.degrees = self.degrees.min(max);
+        self.target = self.target.map(|t| t.min(max));
         ui.horizontal_wrapped(|ui| {
             ui.strong("Doors");
-            for (name, end) in [("Open", 90.), ("Close", 0.)] {
+            for (name, end) in [("Open", max), ("Close", 0.)] {
                 if ui.button(name).clicked() {
                     self.repeat = false;
                     self.target = Some(end)
@@ -54,23 +102,28 @@ impl Swing {
             if ui.toggle_value(&mut self.repeat, "Loop").changed() {
                 self.target = self
                     .repeat
-                    .then_some(if self.degrees >= 90. { 0. } else { 90. });
+                    .then_some(if self.degrees >= max { 0. } else { max });
             }
             if ui
-                .add(Slider::new(&mut self.degrees, 0.0..=90.0).suffix("°"))
+                .add(Slider::new(&mut self.degrees, 0.0..=max).suffix("°"))
                 .changed()
             {
                 self.target = None;
                 self.repeat = false;
             }
         });
+        if limit < 90 {
+            ui.small(format!(
+                "Opens to {limit}° for handle clearance at a shared divider."
+            ));
+        }
         if let Some(end) = self.target {
             let left = end - self.degrees;
             let rate = 35. + 95. * (self.degrees * 2.).to_radians().sin();
             let step = rate * dt;
             if left.abs() <= step {
                 self.degrees = end;
-                self.target = self.repeat.then_some(90. - end);
+                self.target = self.repeat.then_some(max - end);
             } else {
                 self.degrees += step * left.signum();
             }
@@ -79,12 +132,15 @@ impl Swing {
     }
 }
 struct Studio {
+    inspection: preview::Inspection,
+    editor: layout::Editor,
+    other: Option<Project>,
     p: Project,
     job: Result<Plan, String>,
     camera: Camera,
     selected: Option<usize>,
-    hidden: [bool; 16],
-    ghost: [bool; 16],
+    hidden: [bool; MAX_PARTS],
+    ghost: [bool; MAX_PARTS],
     mode: Mode,
     wire: bool,
     dims: bool,
@@ -124,12 +180,24 @@ fn dimension(ui: &mut Ui, name: &str, v: &mut Um) {
 impl Studio {
     fn new(p: Project) -> Self {
         Self {
+            inspection: Default::default(),
+            editor: Default::default(),
+            other: None,
             job: plan(&p),
+            camera: if p.cabinet.is_some() {
+                Camera {
+                    yaw: 0.28,
+                    pitch: 0.14,
+                    zoom: 1.28,
+                    ortho: true,
+                }
+            } else {
+                Camera::default()
+            },
             p,
-            camera: Camera::default(),
             selected: None,
-            hidden: [false; 16],
-            ghost: [false; 16],
+            hidden: [false; MAX_PARTS],
+            ghost: [false; MAX_PARTS],
             mode: Mode::Design,
             wire: false,
             dims: true,
@@ -177,11 +245,11 @@ impl Studio {
                         .pick_folder()
                     && let Ok(a) = &self.job
                 {
-                    let mut path = dir.join("TV stand");
+                    let mut path = dir.join(self.p.title());
                     let mut i = 1;
                     while path.exists() {
                         i += 1;
-                        path = dir.join(format!("TV stand {i}"))
+                        path = dir.join(format!("{} {i}", self.p.title()))
                     }
                     self.status = match exchange::export(&path, a) {
                         Ok(()) => format!("Exported to {}", path.display()),
@@ -193,7 +261,11 @@ impl Studio {
                     .clicked()
                     && let Some(path) = FileDialog::new()
                         .add_filter("Project", &["json"])
-                        .set_file_name("stand.json")
+                        .set_file_name(if self.p.cabinet.is_some() {
+                            "cabinet.json"
+                        } else {
+                            "stand.json"
+                        })
                         .save_file()
                 {
                     self.status = match exchange::save(&path, &self.p) {
@@ -215,9 +287,28 @@ impl Studio {
         });
     }
     fn properties(&mut self, ui: &mut Ui) {
-        let old = self.p.clone();
+        let mut cabinet = self.p.cabinet.is_some();
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut cabinet, true, "Living room cabinet");
+            ui.selectable_value(&mut cabinet, false, "TV stand");
+        });
+        if cabinet != self.p.cabinet.is_some() {
+            let next = self.other.take().unwrap_or_else(|| {
+                if cabinet {
+                    Project::living_room()
+                } else {
+                    Project::default()
+                }
+            });
+            let mut studio = Self::new(next);
+            studio.other = Some(self.p.clone());
+            *self = studio;
+        }
+        let mut old = self.p.clone();
         let p = &mut self.p;
-        ui.heading("TV stand");
+        if cabinet {
+            self.editor.controls(ui, p);
+        }
         heading(ui, "DIMENSIONS");
         Grid::new("size")
             .min_col_width(102.)
@@ -226,43 +317,49 @@ impl Studio {
                 dimension(ui, "Width", &mut p.width);
                 dimension(ui, "Height", &mut p.height);
                 dimension(ui, "Depth", &mut p.depth);
-                ui.label("Bays");
-                ui.add(Slider::new(&mut p.bays, 1..=6));
-                ui.end_row();
+                if !cabinet {
+                    ui.label("Bays");
+                    ui.add(Slider::new(&mut p.bays, 1..=6));
+                    ui.end_row();
+                }
                 dimension(ui, "Plywood", &mut p.thickness);
             });
         heading(ui, "VENEER");
         ui.horizontal(|ui| {
-            for f in [Finish::Oak, Finish::Walnut, Finish::Birch] {
+            for f in [Finish::Oak, Finish::Walnut, Finish::Birch, Finish::Ivory] {
                 ui.selectable_value(&mut p.finish, f, format!("{f:?}"));
             }
         });
-        heading(ui, "DOORS   /   HINGE SIDE");
-        let bays = p.bays as usize;
-        p.doors[bays..].fill(None);
-        ui.horizontal(|ui| {
-            if ui.button("Add all doors").clicked() {
-                for (i, d) in p.doors[..bays].iter_mut().enumerate() {
-                    *d = Some(if i * 2 < bays {
-                        Hand::Left
-                    } else {
-                        Hand::Right
-                    });
-                }
-            }
-            if ui.button("Remove all").clicked() {
-                p.doors.fill(None)
-            }
-        });
-        for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+        if !cabinet {
+            heading(ui, "DOORS   /   HINGE SIDE");
+            let bays = p.bays as usize;
+            p.doors[bays..].fill(None);
             ui.horizontal(|ui| {
-                ui.label(format!("Bay {}", i + 1));
-                ui.selectable_value(d, None, "None");
-                ui.selectable_value(d, Some(Hand::Left), "Left");
-                ui.selectable_value(d, Some(Hand::Right), "Right");
+                if ui.button("Add all doors").clicked() {
+                    for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                        *d = Some(if i * 2 < bays {
+                            Hand::Left
+                        } else {
+                            Hand::Right
+                        });
+                    }
+                }
+                if ui.button("Remove all").clicked() {
+                    p.doors.fill(None)
+                }
             });
+            for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Bay {}", i + 1));
+                    ui.selectable_value(d, None, "None");
+                    ui.selectable_value(d, Some(Hand::Left), "Left");
+                    ui.selectable_value(d, Some(Hand::Right), "Right");
+                });
+            }
         }
-        if p.doors.iter().any(Option::is_some) {
+        if cabinet || p.doors.iter().any(Option::is_some) {
+            heading(ui, "DOOR HANDLES");
+            ui.push_id("default handle", |ui| handle_controls(ui, &mut p.handle));
             heading(ui, "ART DECO   /   BRASS");
             ui.horizontal_wrapped(|ui| {
                 for style in [
@@ -278,7 +375,13 @@ impl Studio {
                 ui.label("Door kit");
                 ui.add(DragValue::new(&mut p.kit_cents).suffix(" cents"));
             });
-            ui.small("Two hinges, pull and fixings per door.");
+            ui.small("All hinges, pull and fixings per door.");
+            if let Some(c) = &mut p.cabinet {
+                ui.horizontal(|ui| {
+                    ui.label("Per bracket");
+                    ui.add(DragValue::new(&mut c.bracket_cents).suffix(" cents"));
+                });
+            }
         }
         heading(ui, "SHEET STOCK");
         Grid::new("stock")
@@ -324,13 +427,20 @@ impl Studio {
             ui.end_row();
         });
         if old != *p {
+            // Hardware edits preserve the camera, selected opening and swing angle.
+            if let (Some(before), Some(after)) = (&mut old.cabinet, &p.cabinet) {
+                for (prev, now) in before.cells.iter_mut().zip(&after.cells) {
+                    prev.handle = now.handle;
+                }
+            }
             self.job = plan(p);
             self.selected = None;
             self.step = 0;
             self.sheet = 0;
             self.playing = false;
             self.status.clear();
-            if old.bays != p.bays || old.doors != p.doors {
+            if old.bays != p.bays || old.doors != p.doors || old.cabinet != p.cabinet {
+                self.inspection = Default::default();
                 self.swing = Swing::default();
                 self.hidden.fill(false);
                 self.ghost.fill(false);
@@ -383,7 +493,10 @@ impl Studio {
         heading(ui, "HARDWARE");
         ui.label(format!("{} × {}", a.screws, manufacturing::FASTENER));
         if a.kits > 0 {
-            ui.label(format!("{} face hinges  ·  {} pulls", 2 * a.kits, a.kits));
+            ui.label(format!("{} face hinges  ·  {} pulls", a.hinges, a.kits));
+        }
+        if a.brackets > 0 {
+            ui.label(format!("{} angle brackets", a.brackets));
         }
         if let Some(i) = self.selected {
             heading(ui, "JOINTS");
@@ -392,8 +505,13 @@ impl Studio {
                     && let Some(f) = &step.fittings
                 {
                     ui.label(format!(
-                        "{:?} hinge centres at {} and {} mm from door bottom",
-                        f.hand, f.stations[0], f.stations[1]
+                        "{:?} hinge centres at {} mm from door bottom",
+                        f.hand,
+                        f.stations
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
                 }
                 for j in &step.joints {
@@ -408,7 +526,7 @@ impl Studio {
                     }
                 }
             }
-            ui.small("X from cabinet left. Offset from front, or up from base on rear.");
+            ui.small("X from cabinet left. Offset from front, or up from back panel bottom.");
         }
     }
     fn sheets(&mut self, ui: &mut Ui) {
@@ -462,213 +580,6 @@ impl Studio {
             }
         }
     }
-    fn preview(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        let Ok(a) = &self.job else { return };
-        let build = self.mode == Mode::Build;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Fit").clicked() {
-                self.camera = Camera::default()
-            }
-            if ui.button("Front").clicked() {
-                self.camera = Camera {
-                    yaw: 0.,
-                    pitch: 0.,
-                    zoom: 1.,
-                    ortho: true,
-                }
-            }
-            ui.toggle_value(&mut self.camera.ortho, "Ortho");
-            ui.toggle_value(&mut self.wire, "Wireframe");
-            if !build {
-                ui.toggle_value(&mut self.dims, "Dimensions");
-                ui.toggle_value(&mut self.explode, "Explode");
-            }
-        });
-        let dt = ui.ctx().input(|i| i.stable_dt.min(0.1));
-        if !build && a.kits > 0 {
-            self.swing.controls(ui, dt);
-        }
-        if build {
-            ui.horizontal(|ui| {
-                if ui.button("Previous").clicked() {
-                    self.step = self.step.saturating_sub(1);
-                    self.progress = 0.;
-                    self.playing = false
-                }
-                if ui
-                    .button(if self.playing { "Pause" } else { "Play" })
-                    .clicked()
-                {
-                    if self.step + 1 == a.parts.len() && self.progress >= 1. {
-                        self.step = 0;
-                        self.progress = 0.
-                    }
-                    self.playing = !self.playing
-                }
-                if ui.button("Next").clicked() {
-                    self.step = (self.step + 1).min(a.parts.len() - 1);
-                    self.progress = 0.;
-                    self.playing = false
-                }
-                ui.strong(format!("{} / {}", self.step + 1, a.parts.len()));
-            });
-            if self.playing && self.progress > 2.5 {
-                if self.step + 1 < a.parts.len() {
-                    self.step += 1;
-                    self.progress = 0.
-                } else {
-                    self.playing = false
-                }
-            }
-            if self.playing || self.progress < 1. {
-                self.progress += dt;
-                ui.ctx().request_repaint()
-            }
-            self.selected = Some(a.graph.steps[self.step].part);
-            ui.label(&a.manual.steps[self.step]);
-            ui.small(a.manual.tools.join("  ·  "));
-        } else {
-            let goal = if self.explode { 1. } else { 0. };
-            self.amount += (goal - self.amount).clamp(-dt * 2., dt * 2.);
-            if self.amount != goal {
-                ui.ctx().request_repaint()
-            }
-        }
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        if rect.width() < 2. || rect.height() < 2. {
-            return;
-        }
-        if response.dragged() {
-            let d = response.drag_delta();
-            self.camera.yaw -= d.x * 0.009;
-            self.camera.pitch = (self.camera.pitch + d.y * 0.009).clamp(-1.5, 1.5);
-        }
-        if response.hovered() {
-            let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
-            self.camera.zoom = (self.camera.zoom * (scroll * 0.002).exp()).clamp(0.4, 2.4)
-        }
-        let size =
-            Vec3::from_array([self.p.width, self.p.height, self.p.depth].map(|d| d.0 as f32 / 1e6));
-        let radius = size.length() * 0.5;
-        let mut blocks = Vec::with_capacity(a.parts.len());
-        for (index, s) in a.graph.steps.iter().enumerate() {
-            if if build {
-                index > self.step
-            } else {
-                self.hidden[s.part]
-            } {
-                continue;
-            }
-            let mut b = geometry::block(s.part, &a.parts[s.part]);
-            b.center -= size * 0.5;
-            let mut offset = Vec3::from_array(s.offset.map(|d| d as f32));
-            if !build && b.upright {
-                offset = Vec3::X * b.center.x / radius
-            }
-            let f = if build {
-                if index == self.step {
-                    (1. - self.progress).max(0.).powi(2)
-                } else {
-                    0.
-                }
-            } else {
-                self.amount
-            };
-            b.center += offset * radius * 0.38 * f;
-            b.ghost = !build && self.ghost[b.id];
-            if let Some(hardware) = &s.fittings {
-                let angle = if build {
-                    0.
-                } else {
-                    self.swing.degrees.to_radians()
-                };
-                geometry::hang(&mut blocks, b, &a.parts[s.part], hardware, angle);
-            } else {
-                blocks.push(b);
-            }
-        }
-        // Fit the entire swept volume once so the cabinet stays stationary during playback.
-        let reach = if build {
-            radius
-        } else {
-            a.parts
-                .iter()
-                .filter(|p| matches!(p.role, model::Role::Door { .. }))
-                .map(|p| {
-                    let z = size.z * 0.5 + p.size[0].0 as f32 / 1e6 + 0.006;
-                    Vec3::new(size.x * 0.5, size.y * 0.5, z).length()
-                })
-                .fold(radius, f32::max)
-        };
-        let v = self.camera.view(
-            reach * (1. + if build { 0.18 } else { self.amount * 0.32 }),
-            rect.aspect_ratio(),
-        );
-        if response.clicked()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let d = pos - rect.center();
-            let (o, dir) = v.ray(V2::new(2. * d.x / rect.width(), -2. * d.y / rect.height()));
-            self.selected = geometry::pick(&blocks, o, dir);
-        }
-        if let Some(state) = frame.wgpu_render_state() {
-            renderer::draw(
-                ui,
-                rect,
-                state.target_format,
-                &v,
-                Scene {
-                    lines: &self.p.ornament.lines(),
-                    blocks: &blocks,
-                    selected: self.selected,
-                    color: a.stock.color,
-                    roughness: a.stock.roughness,
-                    wire: self.wire,
-                    floor: -size.y * 0.5 - 0.002,
-                },
-            );
-        }
-        if self.dims && !build && self.amount == 0. && self.swing.degrees == 0. {
-            let painter = ui.painter().with_clip_rect(rect);
-            let proj = |p| {
-                let xy = v.project(p);
-                rect.center() + vec2(xy.x * rect.width(), -xy.y * rect.height()) * 0.5
-            };
-            let start = Vec3::new(-size.x, -size.y, size.z) * 0.5;
-            for (base, delta, num, shift) in [
-                (start, Vec3::X * size.x, self.p.width, vec2(0., 24.)),
-                (start, Vec3::Y * size.y, self.p.height, vec2(-24., 0.)),
-                (
-                    start + Vec3::X * size.x,
-                    -Vec3::Z * size.z,
-                    self.p.depth,
-                    vec2(24., 12.),
-                ),
-            ] {
-                let (l, r) = (proj(base), proj(base + delta));
-                if l.distance(r) < 38. {
-                    continue;
-                }
-                painter.line_segment([l + shift, r + shift], Stroke::new(1., TEAL));
-                for c in [l, r] {
-                    painter.line_segment([c, c + shift * 1.25], Stroke::new(1., TEAL));
-                }
-                let center = l + (r - l) * 0.5 + shift;
-                painter.rect_filled(
-                    Rect::from_center_size(center, vec2(73., 19.)),
-                    3.,
-                    Color32::WHITE,
-                );
-                painter.text(
-                    center,
-                    Align2::CENTER_CENTER,
-                    num.to_string(),
-                    FontId::monospace(11.),
-                    INK,
-                );
-            }
-        }
-    }
 }
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -688,8 +599,20 @@ impl eframe::App for Studio {
             ScrollArea::vertical().show(ui, |ui| self.parts(ui))
         });
         CentralPanel::default().show(ui, |ui| {
-            if let Err(e) = &self.job {
-                ui.heading("Check dimensions and stock");
+            if self.editor.large && self.mode == Mode::Design {
+                ui.horizontal(|ui| {
+                    ui.heading("Compartments");
+                    if ui.button("Return to 3D").clicked() {
+                        self.editor.large = false;
+                    }
+                });
+                ui.label("Select an opening. Shift-click the opposite corner to merge.");
+                if let Err(e) = &self.job {
+                    ui.colored_label(Color32::DARK_RED, e);
+                }
+                self.editor.elevation(ui, &self.p, true);
+            } else if let Err(e) = &self.job {
+                ui.heading("Check the design");
                 ui.colored_label(Color32::DARK_RED, e);
             } else if self.mode == Mode::Cutting {
                 self.sheets(ui)

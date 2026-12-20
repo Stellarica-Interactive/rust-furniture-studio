@@ -1,4 +1,6 @@
 //! All persisted lengths are integer micrometres. Origin: lower left rear, +Z forward.
+mod cabinet;
+pub use cabinet::*;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Um(pub i64);
@@ -37,10 +39,14 @@ pub struct Project {
     pub height: Um,
     pub depth: Um,
     pub bays: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cabinet: Option<Cabinet>,
     #[serde(default)]
     pub doors: [Option<Hand>; 6],
     #[serde(default)]
     pub ornament: Ornament,
+    #[serde(default)]
+    pub handle: Handle,
     #[serde(default = "kit_price")]
     pub kit_cents: u32,
     pub thickness: Um,
@@ -57,6 +63,7 @@ pub enum Finish {
     Oak,
     Walnut,
     Birch,
+    Ivory,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -66,8 +73,10 @@ impl Default for Project {
             height: mm(460),
             depth: mm(400),
             bays: 3,
+            cabinet: None,
             doors: [None; 6],
             ornament: Ornament::Plain,
+            handle: Handle::default(),
             kit_cents: kit_price(),
             thickness: mm(18),
             kerf: Um(3200),
@@ -86,7 +95,17 @@ pub enum Role {
     Upright,
     Top,
     Back,
-    Door { bay: usize, hand: Hand },
+    Divider,
+    Shelf,
+    Front {
+        support: usize,
+        hand: Hand,
+        opening: usize,
+    },
+    Door {
+        bay: usize,
+        hand: Hand,
+    },
 }
 #[derive(Clone, Debug)]
 pub struct Panel {
@@ -100,7 +119,8 @@ impl Panel {
     pub fn blank(&self) -> [Um; 2] {
         let [x, y, z] = self.size;
         match self.role {
-            Role::Upright => [y, z],
+            Role::Upright | Role::Divider => [y, z],
+            Role::Front { .. } => [y, x],
             Role::Back | Role::Door { .. } => [x, y],
             _ => [x, z],
         }
@@ -187,5 +207,91 @@ impl Ornament {
             }
         }
         lines
+    }
+}
+pub fn hinge_count(height: Um) -> usize {
+    match height.0 {
+        ..=900000 => 2,
+        900001..=1550000 => 3,
+        1550001..=2200000 => 4,
+        _ => 5,
+    }
+}
+impl Role {
+    pub fn door(self) -> bool {
+        matches!(self, Self::Door { .. } | Self::Front { .. })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PullStyle {
+    #[default]
+    Square,
+    Round,
+    TBar,
+    Bridge,
+    Deco,
+}
+impl PullStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => "Square knob",
+            Self::Round => "Round knob",
+            Self::TBar => "T-bar",
+            Self::Bridge => "Bridge",
+            Self::Deco => "Stepped Deco",
+        }
+    }
+    pub fn two_bolts(self) -> bool {
+        matches!(self, Self::Bridge | Self::Deco)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Metal {
+    #[default]
+    Brass,
+    Nickel,
+    Black,
+}
+impl Metal {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Brass => 0,
+            Self::Nickel => 1,
+            Self::Black => 2,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Handle {
+    pub style: PullStyle,
+    pub finish: Metal,
+    pub horizontal: bool,
+    pub pitch: Um,
+}
+impl Default for Handle {
+    fn default() -> Self {
+        Self {
+            style: PullStyle::Square,
+            finish: Metal::Brass,
+            horizontal: false,
+            pitch: mm(96),
+        }
+    }
+}
+impl Handle {
+    pub fn description(self) -> String {
+        let mut s = format!("{:?} {}", self.finish, self.style.label());
+        if self.style.two_bolts() || self.style == PullStyle::TBar {
+            s.push_str(if self.horizontal {
+                " horizontal"
+            } else {
+                " vertical"
+            });
+        }
+        if self.style.two_bolts() {
+            s.push_str(&format!(" {} mm centres", self.pitch));
+        }
+        s
     }
 }
