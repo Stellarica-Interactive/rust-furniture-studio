@@ -4,6 +4,7 @@ use model::*;
 #[derive(Debug)]
 pub struct Step {
     pub part: usize,
+    pub fittings: Option<joinery::Fittings>,
     pub joints: Vec<Joint>,
     pub offset: [i32; 3],
 }
@@ -49,6 +50,23 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
         let offset = match p.role {
             Role::Bottom => [0, -1, 0],
             Role::Back => [0, 0, -1],
+            Role::Door { .. } => {
+                let hardware = joinery::fittings(p).ok_or("Missing door hardware")?;
+                if !matches!(
+                    parts.get(hardware.support).map(|p| p.role),
+                    Some(Role::Upright)
+                ) {
+                    return Err("Missing hinge support".into());
+                }
+                requires[i].push(hardware.support);
+                requires[i].push(
+                    parts
+                        .iter()
+                        .position(|b| b.role == Role::Back)
+                        .ok_or("Missing back")?,
+                );
+                [0, 0, 1]
+            }
             _ => [0, 1, 0],
         };
         directions.push(offset);
@@ -60,7 +78,7 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
                 requires[i].push(k)
             }
             // A blocker on the outward ray must be installed later. Touching edges slide freely.
-            let axis = if p.role == Role::Back { 2 } else { 1 };
+            let axis = if offset[2] != 0 { 2 } else { 1 };
             if (0..3).filter(|&a| a != axis).all(|a| {
                 p.origin[a] < q.origin[a] + q.size[a] && q.origin[a] < p.origin[a] + p.size[a]
             }) {
@@ -81,6 +99,7 @@ pub fn build(parts: &[Panel], joints: Vec<Joint>) -> Result<Graph, String> {
         .into_iter()
         .map(|part| Step {
             part,
+            fittings: joinery::fittings(&parts[part]),
             joints: std::mem::take(&mut ops[part]),
             offset: directions[part],
         })

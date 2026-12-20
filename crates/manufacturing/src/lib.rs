@@ -9,6 +9,7 @@ pub struct Plan {
     pub graph: assembly::Graph,
     pub manual: instructions::Manual,
     pub screws: usize,
+    pub kits: usize,
 }
 pub fn plan(p: &Project) -> Result<Plan, String> {
     let parts = constraints::solve(p)?;
@@ -17,7 +18,9 @@ pub fn plan(p: &Project) -> Result<Plan, String> {
     let manual = instructions::generate(&parts, &graph);
     let layout = cutting::optimize(p, &parts)?;
     let screws = graph.steps.iter().map(|s| s.screws()).sum();
-    let quote = supplier::quote(p, &stock, layout.sheets, screws)?;
+    let kits = graph.steps.iter().filter(|s| s.fittings.is_some()).count();
+    let mut quote = supplier::quote(p, &stock, layout.sheets, screws)?;
+    quote.cents += kits as u64 * u64::from(p.kit_cents);
     Ok(Plan {
         project: p.clone(),
         parts,
@@ -27,6 +30,7 @@ pub fn plan(p: &Project) -> Result<Plan, String> {
         graph,
         manual,
         screws,
+        kits,
     })
 }
 #[cfg(test)]

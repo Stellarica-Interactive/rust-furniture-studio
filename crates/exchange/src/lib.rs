@@ -1,7 +1,7 @@
 //! Project and shop packet I/O. Export into a new directory to avoid overwriting jobs.
 use manufacturing::{FASTENER, Plan};
 use model::*;
-use serde_json::json;
+
 use std::{fs, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -102,12 +102,15 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
         }
         pages.push(lines);
     }
+    if a.kits > 0 {
+        pages.push(fronts(dir, a)?);
+    }
     fs::write(dir.join("cuts.csv"), cuts)?;
     fs::write(dir.join("drilling.csv"), drill)?;
     fs::write(
         dir.join("order.txt"),
         format!(
-            "{}\n{} sheets {} x {} mm @ {} cents\n{} x {} @ {} cents\nTotal {} cents\n",
+            "{}\n{} sheets {} x {} mm @ {} cents\n{} x {} @ {} cents\n{} door kits (2 face hinges, pull and fixings each) @ {} cents\nTotal {} cents\n",
             a.quote.item,
             a.layout.sheets,
             p.sheet[0],
@@ -116,6 +119,8 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
             a.screws,
             FASTENER,
             p.screw_cents,
+            a.kits,
+            p.kit_cents,
             a.quote.cents
         ),
     )?;
@@ -275,7 +280,6 @@ fn drawing(dir: &Path, a: &Plan, sheet: usize) -> Result<()> {
     Ok(())
 }
 fn gltf(a: &Plan) -> Result<Vec<u8>> {
-    use base64::prelude::*;
     // One outward-wound indexed unit cube, instanced in metres.
     let mut bytes = Vec::new();
     for i in 0..8 {
@@ -288,15 +292,75 @@ fn gltf(a: &Plan) -> Result<Vec<u8>> {
         2, 6, 3, 3, 6, 7,
     ]);
     let metres = |v: Um| v.0 as f64 / 1e6;
-    let nodes:Vec<_>=a.parts.iter().map(|b|json!({"mesh":0,"name":b.name,"translation":b.origin.map(metres),"scale":b.size.map(metres)})).collect();
-    let [r, g, b] = a.stock.color;
-    let root: gltf_json::Root = serde_json::from_value(json!({
-    "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,
-    "buffers":[{"byteLength":bytes.len(),"uri":format!("data:application/octet-stream;base64,{}",BASE64_STANDARD.encode(bytes))}],
-    "bufferViews":[{"buffer":0,"byteLength":96,"target":34962},{"buffer":0,"byteOffset":96,"byteLength":36,"target":34963}],
-    "accessors":[{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[0,0,0],"max":[1,1,1]},{"bufferView":1,"componentType":5121,"count":36,"type":"SCALAR"}],
-    "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[r,g,b,1.0],"metallicFactor":0.0,"roughnessFactor":a.stock.roughness}}],
-    "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}]
-    }))?;
-    Ok(serde_json::to_vec_pretty(&root)?)
+    animated::encode(a, bytes, metres)
+}
+mod animated;
+
+fn fronts(dir: &Path, a: &Plan) -> Result<Vec<String>> {
+    use svg::node::element::{Circle, Line};
+    let mut csv = String::from(
+        "panel,hand,support,axis_x_from_cabinet_left_mm,lower_from_door_bottom_mm,upper_from_door_bottom_mm,pull_x_from_door_left_mm,pull_y_from_door_bottom_mm\n",
+    );
+    let mut page=vec![
+        format!("Door hardware   /   {} face hinges, {} pulls, matching fixings",a.kits*2,a.kits),
+        format!("Front finish: {:?}. Apply artwork before fitting hardware.",a.project.ornament),
+        "Use 3 mm spacers all around. Mark hinge centres up from each door bottom.".into(),
+        "Axis midway across reveal, 2 mm forward of face. X from cabinet left as seen from front.".into(),
+        "Use actual hinge and pull templates for pilot locations and depths. Use kit screws.".into(),
+        "Pull coordinates start at the lower left of each door. Check 90 degree swing before loading.".into(),
+    ];
+    let lines = a.project.ornament.lines();
+    for step in &a.graph.steps {
+        let Some(f) = &step.fittings else { continue };
+        let b = &a.parts[step.part];
+        let support = &a.parts[f.support].name;
+        let [lo, hi] = f.stations;
+        let [x, y] = f.pull;
+        csv.push_str(&format!(
+            "{},{:?},{support},{},{lo},{hi},{x},{y}\n",
+            b.name, f.hand, f.pivot_x
+        ));
+        page.extend([
+            String::new(),
+            format!(
+                "{}  /  {:?} on {support}  /  axis X {} mm",
+                b.name, f.hand, f.pivot_x
+            ),
+            format!("Hinge heights {lo}, {hi} mm. Pull centre {x}, {y} mm."),
+        ]);
+        let [w, h] = b.blank();
+        let mut svg = svg::Document::new()
+            .set("width", format!("{w}mm"))
+            .set("height", format!("{h}mm"))
+            .set("viewBox", format!("0 0 {w} {h}"));
+        let at = |length: Um, t: i32| Um((length.0 * i64::from(t) + 500) / 1000).to_string();
+        for (color, width) in [("#28190f", 5.6), ("#cc963c", 3.)] {
+            for &[x1, y1, x2, y2] in &lines {
+                svg = svg.add(
+                    Line::new()
+                        .set("x1", at(w, x1))
+                        .set("x2", at(w, x2))
+                        .set("y1", at(h, 1000 - y1))
+                        .set("y2", at(h, 1000 - y2))
+                        .set("stroke", color)
+                        .set("stroke-width", width)
+                        .set("stroke-linecap", "round"),
+                );
+            }
+        }
+        svg = svg.add(
+            Circle::new()
+                .set("id", "pull-centre")
+                .set("cx", x.to_string())
+                .set("cy", (h - y).to_string())
+                .set("r", 1)
+                .set("fill", "#bd2626"),
+        );
+        svg::save(
+            dir.join(format!("{}.svg", b.name.to_lowercase().replace(' ', "-"))),
+            &svg,
+        )?;
+    }
+    fs::write(dir.join("fittings.csv"), csv)?;
+    Ok(page)
 }

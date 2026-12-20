@@ -50,5 +50,17 @@ pub fn solve(p: &Project) -> Result<Vec<Panel>, String> {
         origin: [zero; 3],
         size: [w, h, t],
     });
+    for (bay, door) in p.doors.iter().take(p.bays as usize).enumerate() {
+        if let Some(hand) = *door {
+            let x = parts[bay + 1].origin[0] + t + REVEAL;
+            let width = parts[bay + 2].origin[0] - REVEAL - x;
+            parts.push(Panel {
+                name: format!("Door {}", bay + 1),
+                role: Role::Door { bay, hand },
+                origin: [x, t + REVEAL, d - t],
+                size: [width, h - t - t - REVEAL - REVEAL, t],
+            });
+        }
+    }
     Ok(parts)
 }

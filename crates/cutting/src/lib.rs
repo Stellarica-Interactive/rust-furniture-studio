@@ -1,4 +1,4 @@
-//! Grain-locked guillotine packing. Try every distinct blank ordering in parallel.
+//! Grain-locked guillotine packing. Use distinct blank orders or grouped orders for doors.
 //! Rank by sheet count then total strip width, with stable candidate tie breaking.
 use model::*;
 use rayon::prelude::*;
@@ -75,19 +75,19 @@ fn enumerate(parts: &[Panel], seq: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
     }
 }
 pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
-    if parts.is_empty() || parts.len() > 10 {
-        return Err("Expected 1–10 TV stand panels".into());
+    if parts.is_empty() || parts.len() > 16 {
+        return Err("Expected 1–16 TV stand panels".into());
     }
 
-    // Bound the permutation search to the three blanks of this product family.
+    // Door widths may differ by one micrometre after pitch division.
     let mut kinds = Vec::new();
     for b in parts {
         if !kinds.contains(&b.blank()) {
             kinds.push(b.blank())
         }
     }
-    if kinds.len() > 3 {
-        return Err("Expected at most three blank sizes".into());
+    if kinds.len() > 5 {
+        return Err("Expected at most five blank sizes".into());
     }
     let mut area = 0;
     for b in parts {
@@ -98,7 +98,29 @@ pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
         area += w.0 * h.0
     }
     let mut orders = vec![];
-    enumerate(parts, &mut vec![], &mut orders);
+    if parts.len() <= 10 && kinds.len() <= 3 {
+        enumerate(parts, &mut vec![], &mut orders);
+    } else {
+        // At most 5! grouped orders. Also try interleaving by decreasing width and height.
+        let mut sample = vec![];
+        for dims in &kinds {
+            if let Some(b) = parts.iter().find(|b| b.blank() == *dims) {
+                sample.push(b.clone());
+            }
+        }
+        let mut permutations = vec![];
+        enumerate(&sample, &mut vec![], &mut permutations);
+        for perm in permutations {
+            let mut ids: Vec<_> = (0..parts.len()).collect();
+            ids.sort_by_key(|&i| perm.iter().position(|&k| kinds[k] == parts[i].blank()));
+            orders.push(ids);
+        }
+        for axis in 0..2 {
+            let mut ids: Vec<_> = (0..parts.len()).collect();
+            ids.sort_by_key(|&i| std::cmp::Reverse(parts[i].blank()[axis]));
+            orders.push(ids);
+        }
+    }
     let (sheets, _, placements) = orders
         .par_iter()
         .map(|o| pack(p, parts, o))

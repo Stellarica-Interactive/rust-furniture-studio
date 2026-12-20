@@ -14,7 +14,14 @@ pub fn generate(parts: &[Panel], graph: &Graph) -> Manual {
         .iter()
         .map(|s| {
             let p = &parts[s.part];
+            if let Some(f) = &s.fittings {
+                return format!(
+                    "{} - Fit two {:?} hinges to {} with 3 mm gaps. Fit pull and test swing.",
+                    p.name, f.hand, parts[f.support].name
+                );
+            }
             let action = match p.role {
+                Role::Door { .. } => "Fit hinges.",
                 Role::Bottom => "Mark front and left. Support level with underside accessible.",
                 Role::Upright => "Clamp square, flush at front. Drive from below into lower edge.",
                 Role::Top => "Align flush with sides and front. Drive down into upright edges.",

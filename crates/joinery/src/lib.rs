@@ -24,8 +24,8 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
         let x = u.origin[0] + Um(p.thickness.0 / 2);
         for (through, face) in [
             (0, Face::Underside),
-            (parts.len() - 2, Face::Upper),
-            (parts.len() - 1, Face::Rear),
+            (p.bays as usize + 2, Face::Upper),
+            (p.bays as usize + 3, Face::Rear),
         ] {
             let (first, last) = if matches!(face, Face::Rear) {
                 (mm(70), p.height - mm(70))
@@ -45,4 +45,35 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
         }
     }
     out
+}
+/// Face-mounted hinge axes in the middle of the reveal, 2 mm ahead of the front.
+/// Opposite hands use staggered stations so two leaves can share a divider.
+#[derive(Clone, Debug)]
+pub struct Fittings {
+    pub support: usize,
+    pub hand: Hand,
+    pub pivot_x: Um,
+    pub stations: [Um; 2],
+    pub pull: [Um; 2],
+}
+pub fn fittings(panel: &Panel) -> Option<Fittings> {
+    let Role::Door { bay, hand } = panel.role else {
+        return None;
+    };
+    let [w, h, _] = panel.size;
+    let right = hand == Hand::Right;
+    let inset = if right { mm(75) } else { mm(38) };
+    let pivot_x = panel.origin[0]
+        + if right {
+            w + Um(REVEAL.0 / 2)
+        } else {
+            Um(-REVEAL.0 / 2)
+        };
+    Some(Fittings {
+        support: bay + 1 + usize::from(right),
+        hand,
+        pivot_x,
+        stations: [inset, h - inset],
+        pull: [if right { mm(30) } else { w - mm(30) }, Um(h.0 / 2)],
+    })
 }

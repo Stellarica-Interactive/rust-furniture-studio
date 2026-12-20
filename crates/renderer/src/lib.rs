@@ -72,12 +72,14 @@ pub struct Scene<'a> {
     pub roughness: f32,
     pub wire: bool,
     pub floor: f32,
+    pub lines: &'a [[i32; 4]],
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Data {
     camera: [[f32; 4]; 6],
-    panels: [[[f32; 4]; 2]; 10],
+    panels: [[[f32; 4]; 3]; 48],
+    lines: [[f32; 4]; 48],
 }
 struct Paint {
     format: TextureFormat,
@@ -94,14 +96,23 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, format: TextureFormat, v: &View, s:
             v.eye
                 .extend(if v.ortho { v.distance } else { 0. })
                 .to_array(),
-            v.right.extend(s.blocks.len() as f32).to_array(),
+            v.right.extend(s.blocks.len().min(48) as f32).to_array(),
             v.up.extend(s.wire as u8 as f32).to_array(),
             v.forward.extend(s.floor).to_array(),
             Vec3::from_array(s.color).extend(s.roughness).to_array(),
-            [format.is_srgb() as u8 as f32, 0., 0., 0.],
+            [
+                format.is_srgb() as u8 as f32,
+                s.lines.len().min(48) as f32,
+                0.,
+                0.,
+            ],
         ],
-        panels: Default::default(),
+        panels: [[[0.; 4]; 3]; 48],
+        lines: [[0.; 4]; 48],
     };
+    for (row, line) in data.lines.iter_mut().zip(s.lines) {
+        *row = line.map(|n| n as f32 / 1000.);
+    }
     for (row, b) in data.panels.iter_mut().zip(s.blocks) {
         *row = [
             b.center.extend(b.upright as u8 as f32).to_array(),
@@ -114,6 +125,12 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, format: TextureFormat, v: &View, s:
                     0.
                 })
                 .to_array(),
+            [
+                b.angle.cos(),
+                b.angle.sin(),
+                b.door as u8 as f32,
+                b.brass as u8 as f32,
+            ],
         ]
     }
     ui.painter()

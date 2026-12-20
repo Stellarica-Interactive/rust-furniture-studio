@@ -8,3 +8,4 @@ version.workspace = true
 model.workspace = true
 glam.workspace = true
 parry3d.workspace = true
+joinery.workspace = true

@@ -35,16 +35,60 @@ enum Mode {
     Cutting,
     Build,
 }
+#[derive(Default)]
+struct Swing {
+    degrees: f32,
+    target: Option<f32>,
+    repeat: bool,
+}
+impl Swing {
+    fn controls(&mut self, ui: &mut Ui, dt: f32) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Doors");
+            for (name, end) in [("Open", 90.), ("Close", 0.)] {
+                if ui.button(name).clicked() {
+                    self.repeat = false;
+                    self.target = Some(end)
+                }
+            }
+            if ui.toggle_value(&mut self.repeat, "Loop").changed() {
+                self.target = self
+                    .repeat
+                    .then_some(if self.degrees >= 90. { 0. } else { 90. });
+            }
+            if ui
+                .add(Slider::new(&mut self.degrees, 0.0..=90.0).suffix("°"))
+                .changed()
+            {
+                self.target = None;
+                self.repeat = false;
+            }
+        });
+        if let Some(end) = self.target {
+            let left = end - self.degrees;
+            let rate = 35. + 95. * (self.degrees * 2.).to_radians().sin();
+            let step = rate * dt;
+            if left.abs() <= step {
+                self.degrees = end;
+                self.target = self.repeat.then_some(90. - end);
+            } else {
+                self.degrees += step * left.signum();
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+}
 struct Studio {
     p: Project,
     job: Result<Plan, String>,
     camera: Camera,
     selected: Option<usize>,
-    hidden: [bool; 10],
-    ghost: [bool; 10],
+    hidden: [bool; 16],
+    ghost: [bool; 16],
     mode: Mode,
     wire: bool,
     dims: bool,
+    swing: Swing,
     explode: bool,
     amount: f32,
     step: usize,
@@ -84,11 +128,12 @@ impl Studio {
             p,
             camera: Camera::default(),
             selected: None,
-            hidden: [false; 10],
-            ghost: [false; 10],
+            hidden: [false; 16],
+            ghost: [false; 16],
             mode: Mode::Design,
             wire: false,
             dims: true,
+            swing: Swing::default(),
             explode: false,
             amount: 0.,
             step: 0,
@@ -181,7 +226,7 @@ impl Studio {
                 dimension(ui, "Width", &mut p.width);
                 dimension(ui, "Height", &mut p.height);
                 dimension(ui, "Depth", &mut p.depth);
-                ui.label("Open bays");
+                ui.label("Bays");
                 ui.add(Slider::new(&mut p.bays, 1..=6));
                 ui.end_row();
                 dimension(ui, "Plywood", &mut p.thickness);
@@ -192,6 +237,49 @@ impl Studio {
                 ui.selectable_value(&mut p.finish, f, format!("{f:?}"));
             }
         });
+        heading(ui, "DOORS   /   HINGE SIDE");
+        let bays = p.bays as usize;
+        p.doors[bays..].fill(None);
+        ui.horizontal(|ui| {
+            if ui.button("Add all doors").clicked() {
+                for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                    *d = Some(if i * 2 < bays {
+                        Hand::Left
+                    } else {
+                        Hand::Right
+                    });
+                }
+            }
+            if ui.button("Remove all").clicked() {
+                p.doors.fill(None)
+            }
+        });
+        for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("Bay {}", i + 1));
+                ui.selectable_value(d, None, "None");
+                ui.selectable_value(d, Some(Hand::Left), "Left");
+                ui.selectable_value(d, Some(Hand::Right), "Right");
+            });
+        }
+        if p.doors.iter().any(Option::is_some) {
+            heading(ui, "ART DECO   /   BRASS");
+            ui.horizontal_wrapped(|ui| {
+                for style in [
+                    Ornament::Plain,
+                    Ornament::Sunburst,
+                    Ornament::Chevron,
+                    Ornament::Skyline,
+                ] {
+                    ui.selectable_value(&mut p.ornament, style, format!("{style:?}"));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Door kit");
+                ui.add(DragValue::new(&mut p.kit_cents).suffix(" cents"));
+            });
+            ui.small("Two hinges, pull and fixings per door.");
+        }
         heading(ui, "SHEET STOCK");
         Grid::new("stock")
             .min_col_width(102.)
@@ -242,7 +330,8 @@ impl Studio {
             self.sheet = 0;
             self.playing = false;
             self.status.clear();
-            if old.bays != p.bays {
+            if old.bays != p.bays || old.doors != p.doors {
+                self.swing = Swing::default();
                 self.hidden.fill(false);
                 self.ghost.fill(false);
             }
@@ -293,9 +382,20 @@ impl Studio {
         }
         heading(ui, "HARDWARE");
         ui.label(format!("{} × {}", a.screws, manufacturing::FASTENER));
+        if a.kits > 0 {
+            ui.label(format!("{} face hinges  ·  {} pulls", 2 * a.kits, a.kits));
+        }
         if let Some(i) = self.selected {
             heading(ui, "JOINTS");
             for step in &a.graph.steps {
+                if step.part == i
+                    && let Some(f) = &step.fittings
+                {
+                    ui.label(format!(
+                        "{:?} hinge centres at {} and {} mm from door bottom",
+                        f.hand, f.stations[0], f.stations[1]
+                    ));
+                }
                 for j in &step.joints {
                     if j.through == i || j.into == i {
                         ui.label(format!(
@@ -385,6 +485,9 @@ impl Studio {
             }
         });
         let dt = ui.ctx().input(|i| i.stable_dt.min(0.1));
+        if !build && a.kits > 0 {
+            self.swing.controls(ui, dt);
+        }
         if build {
             ui.horizontal(|ui| {
                 if ui.button("Previous").clicked() {
@@ -473,10 +576,32 @@ impl Studio {
             };
             b.center += offset * radius * 0.38 * f;
             b.ghost = !build && self.ghost[b.id];
-            blocks.push(b);
+            if let Some(hardware) = &s.fittings {
+                let angle = if build {
+                    0.
+                } else {
+                    self.swing.degrees.to_radians()
+                };
+                geometry::hang(&mut blocks, b, &a.parts[s.part], hardware, angle);
+            } else {
+                blocks.push(b);
+            }
         }
+        // Fit the entire swept volume once so the cabinet stays stationary during playback.
+        let reach = if build {
+            radius
+        } else {
+            a.parts
+                .iter()
+                .filter(|p| matches!(p.role, model::Role::Door { .. }))
+                .map(|p| {
+                    let z = size.z * 0.5 + p.size[0].0 as f32 / 1e6 + 0.006;
+                    Vec3::new(size.x * 0.5, size.y * 0.5, z).length()
+                })
+                .fold(radius, f32::max)
+        };
         let v = self.camera.view(
-            radius * (1. + if build { 0.18 } else { self.amount * 0.32 }),
+            reach * (1. + if build { 0.18 } else { self.amount * 0.32 }),
             rect.aspect_ratio(),
         );
         if response.clicked()
@@ -493,6 +618,7 @@ impl Studio {
                 state.target_format,
                 &v,
                 Scene {
+                    lines: &self.p.ornament.lines(),
                     blocks: &blocks,
                     selected: self.selected,
                     color: a.stock.color,
@@ -502,7 +628,7 @@ impl Studio {
                 },
             );
         }
-        if self.dims && !build && self.amount == 0. {
+        if self.dims && !build && self.amount == 0. && self.swing.degrees == 0. {
             let painter = ui.painter().with_clip_rect(rect);
             let proj = |p| {
                 let xy = v.project(p);

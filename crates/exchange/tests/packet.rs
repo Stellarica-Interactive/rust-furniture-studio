@@ -62,3 +62,72 @@ fn supplier_offer_preserves_design() {
         .is_err()
     );
 }
+
+#[test]
+fn six_door_packet() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let output = tmp.path().join("doors");
+    let p = Project {
+        bays: 6,
+        width: Um(1837123),
+        doors: [
+            Some(Hand::Left),
+            Some(Hand::Right),
+            Some(Hand::Left),
+            Some(Hand::Right),
+            Some(Hand::Left),
+            Some(Hand::Right),
+        ],
+        ornament: Ornament::Sunburst,
+        ..Default::default()
+    };
+    let plan = manufacturing::plan(&p)?;
+    assert_eq!(plan.parts.len(), 16);
+    assert_eq!(plan.kits, 6);
+    assert_eq!(plan.layout.placements.len(), 16);
+    for s in &plan.graph.steps {
+        if let Some(f) = &s.fittings {
+            let panel = &plan.parts[s.part];
+            assert!(plan.graph.requires[s.part].contains(&f.support));
+            let Role::Door { bay, .. } = panel.role else {
+                panic!("missing door")
+            };
+            assert_eq!(
+                panel.origin[0] + panel.size[0] + mm(3),
+                plan.parts[bay + 2].origin[0]
+            );
+            assert_eq!(
+                panel.origin[0],
+                plan.parts[bay + 1].origin[0] + p.thickness + mm(3)
+            );
+        }
+    }
+    exchange::export(&output, &plan)?;
+    assert_eq!(exchange::load(&output.join("project.json"))?, p);
+    assert_eq!(
+        fs::read_to_string(output.join("fittings.csv"))?
+            .lines()
+            .count(),
+        7
+    );
+    let artwork = fs::read_to_string(output.join("door-6.svg"))?;
+    assert_eq!(
+        artwork.matches("<line ").count(),
+        p.ornament.lines().len() * 2
+    );
+    let gltf: gltf_json::Root = serde_json::from_slice(&fs::read(output.join("stand.gltf"))?)?;
+    assert_eq!(gltf.animations[0].channels.len(), 6);
+    assert_eq!(gltf.animations[0].samplers.len(), 6);
+    Ok(())
+}
+#[test]
+fn ornament_bounds() {
+    for style in [Ornament::Sunburst, Ornament::Skyline, Ornament::Chevron] {
+        let lines = style.lines();
+        assert!((1..=48).contains(&lines.len()));
+        for [a, b, c, d] in lines {
+            assert_ne!((a, b), (c, d));
+            assert!([a, b, c, d].iter().all(|n| (0..=1000).contains(n)));
+        }
+    }
+}
