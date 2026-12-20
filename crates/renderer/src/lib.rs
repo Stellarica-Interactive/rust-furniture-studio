@@ -74,8 +74,8 @@ pub struct Scene<'a> {
     pub blocks: &'a [Block],
     pub heads: &'a [geometry::Head],
     pub selected: Option<usize>,
-    pub color: [f32; 3],
-    pub roughness: f32,
+    pub finishes: &'a [[f32; 4]],
+    pub stock_ids: &'a [usize],
     pub wire: bool,
     pub floor: f32,
     pub lines: &'a [[i32; 4]],
@@ -83,7 +83,8 @@ pub struct Scene<'a> {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Data {
-    camera: [[f32; 4]; 6],
+    camera: [[f32; 4]; 5],
+    finishes: [[f32; 4]; 8],
     panels: [[[f32; 4]; 3]; 256],
     lines: [[f32; 4]; 48],
 }
@@ -160,7 +161,6 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, format: TextureFormat, v: &View, s:
             v.right.extend(s.blocks.len().min(256) as f32).to_array(),
             v.up.extend(s.wire as u8 as f32).to_array(),
             v.forward.extend(s.floor).to_array(),
-            Vec3::from_array(s.color).extend(s.roughness).to_array(),
             [
                 format.is_srgb() as u8 as f32,
                 s.lines.len().min(48) as f32,
@@ -168,15 +168,19 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, format: TextureFormat, v: &View, s:
                 0.,
             ],
         ],
+        finishes: [[0.; 4]; 8],
         panels: [[[0.; 4]; 3]; 256],
         lines: [[0.; 4]; 48],
     };
+    data.finishes[..s.finishes.len()].copy_from_slice(s.finishes);
     for (row, line) in data.lines.iter_mut().zip(s.lines) {
         *row = line.map(|n| n as f32 / 1000.);
     }
     for (row, b) in data.panels.iter_mut().zip(s.blocks) {
         *row = [
-            b.center.extend(b.upright as u8 as f32).to_array(),
+            b.center
+                .extend((s.stock_ids[b.id] + 1) as f32 * if b.upright { 1. } else { -1. })
+                .to_array(),
             b.half
                 .extend(if b.ghost {
                     -1.

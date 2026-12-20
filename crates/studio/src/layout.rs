@@ -49,7 +49,8 @@ impl Editor {
             if !r.is_positive() {
                 continue;
             }
-            let [w, h] = c.clear([p.width, p.height], p.thickness);
+            let [ax, ay] = p.axes();
+            let [w, h] = [ax.clear(*c, 0), ay.clear(*c, 1)];
             let response = ui
                 .interact(r, ui.scope_id().with(("opening", large, i)), Sense::click())
                 .on_hover_text(format!("Opening {}   ·   {w} × {h} mm", i + 1));
@@ -124,6 +125,7 @@ impl Editor {
     pub fn controls(&mut self, ui: &mut Ui, p: &mut Project) {
         heading(ui, "COMPARTMENTS");
         self.elevation(ui, p, false);
+        let axes = p.axes();
         let Some(layout) = &mut p.cabinet else { return };
         let before = (layout.clone(), self.selected);
         let mut undo = false;
@@ -143,8 +145,7 @@ impl Editor {
             return;
         }
         let cell = layout.cells[self.selected];
-        let size = [p.width, p.height];
-        let [w, h] = cell.clear(size, p.thickness);
+        let [w, h] = [axes[0].clear(cell, 0), axes[1].clear(cell, 1)];
         if self.merging {
             if let Some(last) = self.corner {
                 ui.label("Merge highlighted openings and remove their shelves and doors.");
@@ -231,19 +232,19 @@ impl Editor {
                     for (i, y) in cell.shelf_lines().enumerate() {
                         levels[i] = y;
                     }
-                    let pitch = (size[1] - p.thickness).0;
+                    let pitch = axes[1].pitch().0;
                     if pitch <= 0 {
                         return;
                     }
                     for (i, y) in levels.iter_mut().take(cell.shelves as usize).enumerate() {
-                        let mut value = plane(*y, size[1], p.thickness).0 as f64 / 1000.;
+                        let mut value = axes[1].start(*y).0 as f64 / 1000.;
                         ui.horizontal(|ui| {
                             ui.label(format!("Shelf {}", i + 1));
                             if ui
                                 .add(DragValue::new(&mut value).speed(1.).suffix(" mm"))
                                 .changed()
                             {
-                                *y = (value * 1000. * GRID as f64 / pitch as f64).round() as u32;
+                                *y = axes[1].coordinate(value);
                             }
                         });
                     }
@@ -267,8 +268,8 @@ impl Editor {
                 });
             }
             ui.collapsing("Resize shared boundaries", |ui| {
-                for axis in 0..2 {
-                    let pitch = (size[axis] - p.thickness).0;
+                for (axis, axis_info) in axes.iter().enumerate() {
+                    let pitch = axis_info.pitch().0;
                     if pitch <= 0 {
                         continue;
                     }
@@ -276,14 +277,14 @@ impl Editor {
                         if edge == 0 || edge == GRID {
                             continue;
                         }
-                        let mut mm = plane(edge, size[axis], p.thickness).0 as f64 / 1000.;
+                        let mut mm = axis_info.start(edge).0 as f64 / 1000.;
                         ui.horizontal(|ui| {
                             ui.label([["Left", "Right"], ["Bottom", "Top"]][axis][side]);
                             if ui
                                 .add(DragValue::new(&mut mm).speed(1.).suffix(" mm"))
                                 .changed()
                             {
-                                let to = (mm * 1000. * GRID as f64 / pitch as f64).round() as u32;
+                                let to = axis_info.coordinate(mm);
                                 match layout.resize(axis, edge, to) {
                                     Ok(()) => self.message.clear(),
                                     Err(e) => self.message = e,

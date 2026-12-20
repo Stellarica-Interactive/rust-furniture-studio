@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "width": 1408000,
+  "height": 460000,
+  "depth": 400000,
+  "bays": 3,
+  "thickness": 18000,
+  "kerf": 3200,
+  "sheet": [
+    2440000,
+    1220000
+  ],
+  "finish": "Walnut",
+  "supplier": "Local",
+  "sku": "PLY-WALNUT-18",
+  "sheet_cents": 9500,
+  "screw_cents": 8,
+  "doors": [
+    "Left",
+    "Left",
+    "Right",
+    null,
+    null,
+    null
+  ],
+  "ornament": "Sunburst",
+  "boards": {
+    "Case": {
+      "decor": "M6263",
+      "thickness": 19000,
+      "edged": false
+    },
+    "Top": {
+      "decor": "M4462",
+      "thickness": 30000,
+      "edged": true
+    },
+    "Back": {
+      "decor": "B3768",
+      "thickness": 10000,
+      "edged": false
+    },
+    "Doors": {
+      "decor": "M4462",
+      "thickness": 19000,
+      "edged": true
+    }
+  }
+}

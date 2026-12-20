@@ -35,7 +35,7 @@ fn runs(c: &Cabinet, axis: usize, vertical: &Runs) -> Runs {
 }
 pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
     c.validate()?;
-    let (w, h, d, t) = (p.width, p.height, p.depth, p.thickness);
+    let (w, h, d, t) = (p.width, p.height, p.depth, p.gauge(Group::Case));
     if !(mm(400)..=mm(3600)).contains(&w)
         || !(mm(250)..=mm(3200)).contains(&h)
         || !(mm(240)..=mm(900)).contains(&d)
@@ -43,32 +43,39 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
         return Err("Cabinet W 400–3600, H 250–3200, D 240–900 mm".into());
     }
     let z = mm(0);
-    let x = |v| plane(v, w, t);
-    let y = |v| plane(v, h, t);
+    let [ax, ay] = p.axes();
+    let x = |v| ax.start(v);
+    let y = |v| ay.start(v);
+    let base = p.gauge(Group::Base);
+    let top = p.gauge(Group::Top);
+    let back = p.gauge(Group::Back);
+    let front = p.gauge(Group::Doors);
+    let shelf_t = ay.inner;
+    let depth = d - back;
     let mut parts = vec![
         Panel {
             name: "Base".into(),
             role: Role::Bottom,
-            origin: [z, z, t],
-            size: [w, t, d - t],
+            origin: [z, z, back],
+            size: [w, base, depth],
         },
         Panel {
             name: "Left".into(),
             role: Role::Upright,
-            origin: [z, t, t],
-            size: [t, h - t - t, d - t],
+            origin: [z, base, back],
+            size: [t, h - base - top, depth],
         },
         Panel {
             name: "Right".into(),
             role: Role::Upright,
-            origin: [w - t, t, t],
-            size: [t, h - t - t, d - t],
+            origin: [w - t, base, back],
+            size: [t, h - base - top, depth],
         },
         Panel {
             name: "Top".into(),
             role: Role::Top,
-            origin: [z, h - t, t],
-            size: [w, t, d - t],
+            origin: [z, h - top, back],
+            size: [w, top, depth],
         },
     ];
     let vertical = runs(c, 0, &Runs::new());
@@ -78,8 +85,8 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
             parts.push(Panel {
                 name: format!("Divider {}", parts.len() - 3),
                 role: Role::Divider,
-                origin: [x(k), y(a) + t, t],
-                size: [t, y(b) - y(a) - t, d - t],
+                origin: [x(k), ay.end(a), back],
+                size: [ax.inner, y(b) - ay.end(a), depth],
             });
         }
     }
@@ -90,35 +97,51 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
             parts.push(Panel {
                 name: format!("Shelf {shelf}"),
                 role: Role::Shelf,
-                origin: [x(a) + t, y(k), t],
-                size: [x(b) - x(a) - t, t, d - t],
+                origin: [ax.end(a), y(k), back],
+                size: [x(b) - ax.end(a), shelf_t, depth],
             });
         }
     }
     // Horizontal backing strips keep a tall case within standard sheet widths.
-    let strips = (h.0 + p.sheet[1].0 - 1) / p.sheet[1].0;
+    let backing = p.board(Group::Back);
+    let sample = materials::sample(backing.decor);
+    let max_width = match sample.map(|s| s.vendor()) {
+        Some(materials::Vendor::Peca) => p.sheet[1].min(mm(2000)),
+        Some(materials::Vendor::Fabrica) => p.sheet[1].min(mm(1300)),
+        _ => p.sheet[1],
+    };
+    // Balance whole millimetres between cut-to-size strips. Preserve an
+    // explicitly fractional overall height without rounding it to fit.
+    let unit = if sample.is_some() && h.0 % 1000 == 0 {
+        1000
+    } else {
+        1
+    };
+    let capacity = max_width.0 / unit * unit;
+    let strips = (h.0 + capacity - 1) / capacity;
+    let boundary = |i| Um(h.0 / unit * i / strips * unit);
     for i in 0..strips {
-        let low = Um(h.0 * i / strips);
+        let low = boundary(i);
         parts.push(Panel {
             name: format!("Back {}", i + 1),
             role: Role::Back,
             origin: [z, low, z],
-            size: [w, Um(h.0 * (i + 1) / strips) - low, t],
+            size: [w, boundary(i + 1) - low, back],
         });
     }
     let mut door = 0;
     let mut solids = parts.len();
     for (i, &cell) in c.cells.iter().enumerate() {
-        let [width, height] = cell.clear([w, h], t);
+        let [width, height] = [ax.clear(cell, 0), ay.clear(cell, 1)];
         let layers = i64::from(cell.shelves) + 1;
-        if width < mm(120) || height.0 - (layers - 1) * t.0 < layers * 100000 {
+        if width < mm(120) || height.0 - (layers - 1) * shelf_t.0 < layers * 100000 {
             return Err(format!(
                 "Opening {} needs 120 mm width and 100 mm clearance per shelf",
                 i + 1
             ));
         }
-        let x0 = x(cell.min[0]) + t;
-        let y0 = y(cell.min[1]) + t;
+        let x0 = ax.end(cell.min[0]);
+        let y0 = ay.end(cell.min[1]);
         let mut bottom = y0;
         for level in cell.shelf_lines() {
             if y(level) - bottom < mm(100) {
@@ -127,13 +150,13 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
                     i + 1
                 ));
             }
-            bottom = y(level) + t;
+            bottom = ay.end(level);
             shelf += 1;
             parts.push(Panel {
                 name: format!("Shelf {shelf}"),
                 role: Role::Shelf,
-                origin: [x0, y(level), t],
-                size: [width, t, d - t - t - mm(5)],
+                origin: [x0, y(level), back],
+                size: [width, shelf_t, depth - front - mm(5)],
             });
             solids += 1;
         }
@@ -148,7 +171,7 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
         };
         for &hand in hands {
             let right = hand == Hand::Right;
-            let edge = if right { x0 + width } else { x0 - t };
+            let edge = if right { x0 + width } else { x(cell.min[0]) };
             let support = parts
                 .iter()
                 .position(|b| {
@@ -178,12 +201,14 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
             }
             // With a pair, each free rear corner may consume at most half the centre gap.
             // Compare squared radii to avoid rounding the swept envelope.
-            let radius = length.0 + REVEAL.0 / 2;
-            if hands.len() == 2
-                && radius.pow(2) + (t.0 + 2000).pow(2) > (radius + REVEAL.0 / 2).pow(2)
-            {
+            let gap = if hands.len() == 2 {
+                Um(REVEAL.0 / 2)
+            } else {
+                REVEAL
+            };
+            if !super::swing_fits(length, front, gap) {
                 return Err(format!(
-                    "Opening {} is too narrow for both doors to swing. Use one leaf.",
+                    "Opening {} has insufficient swing clearance. Use a thinner front or wider leaf.",
                     i + 1
                 ));
             }
@@ -196,8 +221,8 @@ pub(super) fn solve(p: &Project, c: &Cabinet) -> Result<Vec<Panel>, String> {
                     hand,
                     opening: i,
                 },
-                origin: [start, y0 + REVEAL, d - t],
-                size: [length, dh, t],
+                origin: [start, y0 + REVEAL, d - front],
+                size: [length, dh, front],
             });
             solids += 2 + 2 * hinge_count(dh);
         }

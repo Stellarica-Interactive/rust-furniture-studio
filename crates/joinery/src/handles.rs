@@ -108,7 +108,9 @@ impl Pull {
     }
     /// Keep each handle inside its half of the gap between shared pivots.
     /// Conservative lower cosine bounds and full projection avoid rounding up clearance.
-    pub fn shared_limit(&self, pivot: Um) -> u8 {
+    pub fn shared_limit(&self, pivot: Um, support_width: Um) -> u8 {
+        // Half of the support and reveal, leaving one millimetre per leaf.
+        let margin = (support_width.0 + REVEAL.0) / 2 - 1000;
         for (angle, cos) in [
             (90, 0),
             (85, 87),
@@ -122,7 +124,7 @@ impl Pull {
             if self.pieces.iter().all(|p| {
                 let near = (pivot - p.centre[0]).0.abs() - p.size[0].0 / 2;
                 let projection = p.centre[2].0 + p.size[2].0 / 2 - 2000;
-                near * cos / 1000 + 8000
+                near * cos / 1000 + margin
                     >= if angle == 30 {
                         (projection + 1) / 2
                     } else {

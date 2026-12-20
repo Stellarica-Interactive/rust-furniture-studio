@@ -1,7 +1,7 @@
 struct Panel { center: vec4f, halfsize: vec4f, pose:vec4f }
 struct Scene {
  eye: vec4f, right: vec4f, up: vec4f, forward: vec4f,
- wood: vec4f, options: vec4f, panels: array<Panel,256>, lines:array<vec4f,48>
+ options: vec4f, finishes: array<vec4f,8>, panels: array<Panel,256>, lines:array<vec4f,48>
 }
 @group(0) @binding(0) var<uniform> s: Scene;
 // One header per solid (first, end, outward normal YZ), then local XYZ and radius.
@@ -136,8 +136,20 @@ fn shade(o:vec3f,d:vec3f,h:Hit)->vec3f{
  let q=select(c,c.yxz,b.center.w>0.);
  let rings=length(q.yz+vec2f(0.19,0.23)+0.006*sin(q.x*8.));
  let woodgrain=0.93+0.07*sin(630.*rings+sin(93.*rings)*4.)+0.035*sin(1600.*rings+q.x*9.);
- let grain=select(woodgrain,0.995+0.005*woodgrain,s.wood.w>0.7);
- var base=mix(s.wood.rgb*grain,vec3f(0.09,0.60,0.52),max(0.,b.halfsize.w)*0.52);
+ let finish=s.finishes[i32(abs(b.center.w))-1];
+ let pattern=i32(finish.w);
+ let rough=fract(finish.w);
+ var grain=woodgrain;
+ if(pattern==1){grain=1.;}
+ if(pattern==2){
+  let weave=sin(q.x*3100.)*sin(q.y*3050.)+sin(q.y*1771.);
+  grain=0.95+0.05*weave+0.025*sin(q.x*980.);
+ }
+ if(pattern==3){
+  let vein=abs(sin(14.*q.x+21.*q.y+sin(q.y*35.)+0.45*sin(q.x*46.+sin(q.y*95.))));
+  grain=0.92+0.08*woodgrain-0.28*(1.-smoothstep(0.,0.09,vein));
+ }
+ var base=mix(finish.rgb*grain,vec3f(0.09,0.60,0.52),max(0.,b.halfsize.w)*0.52);
  let brass=abs(b.pose.w)>0.5;
  var metal=select(0.,1.,brass);
  let pin=abs(b.pose.w)==2. && length(c.xz-vec2f(0.006*sign(b.pose.w),0.))<0.00246;
@@ -180,10 +192,10 @@ fn shade(o:vec3f,d:vec3f,h:Hit)->vec3f{
  let l=max(0.,dot(n,light));
  let v=max(0.001,dot(n,-d));
  let m=normalize(light-d);
- let a2=pow(s.wood.w,4.);
+ let a2=pow(rough,4.);
  let den=1.+pow(max(0.,dot(n,m)),2.)*(a2-1.);
  let f=mix(0.04,0.48,metal)+mix(0.96,0.52,metal)*pow(1.-clamp(dot(m,-d),0.,1.),5.);
- let k=pow(s.wood.w+1.,2.)/8.;
+ let k=pow(rough+1.,2.)/8.;
  let spec=f*a2/(4.*den*den*mix(v,1.,k)*mix(l,1.,k));
  var direct=l;
  if(l>0. && trace(p+n*0.0001,light,h.id,true).id>=0){direct=0.;}

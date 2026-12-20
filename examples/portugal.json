@@ -1,0 +1,258 @@
+{
+  "version": 1,
+  "width": 2019000,
+  "height": 2033000,
+  "depth": 420000,
+  "bays": 3,
+  "cabinet": {
+    "cells": [
+      {
+        "min": [
+          0,
+          0
+        ],
+        "max": [
+          390000,
+          335000
+        ],
+        "front": "Pair",
+        "shelves": 1
+      },
+      {
+        "min": [
+          390000,
+          0
+        ],
+        "max": [
+          615000,
+          335000
+        ],
+        "front": "Left",
+        "handle": {
+          "style": "Round",
+          "finish": "Nickel",
+          "horizontal": false,
+          "pitch": 96000
+        },
+        "shelves": 1
+      },
+      {
+        "min": [
+          615000,
+          0
+        ],
+        "max": [
+          1000000,
+          335000
+        ],
+        "front": "Pair",
+        "handle": {
+          "style": "Bridge",
+          "finish": "Black",
+          "horizontal": true,
+          "pitch": 128000
+        },
+        "shelves": 1
+      },
+      {
+        "min": [
+          0,
+          335000
+        ],
+        "max": [
+          390000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          335000
+        ],
+        "max": [
+          615000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          335000
+        ],
+        "max": [
+          1000000,
+          510000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          510000
+        ],
+        "max": [
+          390000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          510000
+        ],
+        "max": [
+          615000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          510000
+        ],
+        "max": [
+          1000000,
+          670000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          670000
+        ],
+        "max": [
+          390000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          670000
+        ],
+        "max": [
+          615000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          670000
+        ],
+        "max": [
+          1000000,
+          830000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          0,
+          830000
+        ],
+        "max": [
+          390000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          390000,
+          830000
+        ],
+        "max": [
+          615000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      },
+      {
+        "min": [
+          615000,
+          830000
+        ],
+        "max": [
+          1000000,
+          1000000
+        ],
+        "front": "Open",
+        "shelves": 0
+      }
+    ],
+    "bracket_cents": 45
+  },
+  "doors": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ],
+  "ornament": "Plain",
+  "handle": {
+    "style": "Deco",
+    "finish": "Brass",
+    "horizontal": false,
+    "pitch": 160000
+  },
+  "kit_cents": 1200,
+  "thickness": 22000,
+  "kerf": 3200,
+  "sheet": [
+    2760000,
+    1220000
+  ],
+  "finish": "Ivory",
+  "supplier": "Local",
+  "sku": "PLY-IVORY-22",
+  "sheet_cents": 9500,
+  "screw_cents": 8,
+  "boards": {
+    "Case": {
+      "decor": "Natural",
+      "thickness": 19000,
+      "edged": false
+    },
+    "Top": {
+      "decor": "M4462",
+      "thickness": 30000,
+      "edged": true
+    },
+    "Shelves": {
+      "decor": "Branco",
+      "thickness": 16000,
+      "edged": false
+    },
+    "Back": {
+      "decor": "U708",
+      "thickness": 8000,
+      "edged": false
+    },
+    "Doors": {
+      "decor": "B3768",
+      "thickness": 19000,
+      "edged": true
+    }
+  }
+}

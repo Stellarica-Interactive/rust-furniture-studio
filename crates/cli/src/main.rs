@@ -25,7 +25,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         panels = plan.parts.len(),
         sheets = plan.layout.sheets,
         screws = plan.screws,
-        cents = plan.quote.cents,
+        priced_cents = plan.quote.cents,
+        quote_required = plan.quote.pending,
         "Export complete"
     );
     Ok(())

@@ -1,5 +1,7 @@
 //! All persisted lengths are integer micrometres. Origin: lower left rear, +Z forward.
+mod boards;
 mod cabinet;
+pub use boards::*;
 pub use cabinet::*;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -49,6 +51,8 @@ pub struct Project {
     pub handle: Handle,
     #[serde(default = "kit_price")]
     pub kit_cents: u32,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub boards: std::collections::BTreeMap<Group, Board>,
     pub thickness: Um,
     pub kerf: Um,
     pub sheet: [Um; 2],
@@ -78,6 +82,7 @@ impl Default for Project {
             ornament: Ornament::Plain,
             handle: Handle::default(),
             kit_cents: kit_price(),
+            boards: Default::default(),
             thickness: mm(18),
             kerf: Um(3200),
             sheet: [mm(2440), mm(1220)],

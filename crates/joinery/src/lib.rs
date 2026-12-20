@@ -48,13 +48,13 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
     let mut out = vec![];
     if p.cabinet.is_some() {
         for i in [1, 2] {
-            let x = parts[i].origin[0] + Um(p.thickness.0 / 2);
+            let x = parts[i].origin[0] + Um(parts[i].size[0].0 / 2);
             for (through, face) in [(0, Face::Underside), (3, Face::Upper)] {
                 out.push(Joint {
                     through,
                     into: i,
                     face,
-                    holes: spaced(x, mm(40), p.depth - p.thickness - mm(40)),
+                    holes: spaced(x, mm(40), parts[0].size[2] - mm(40)),
                 });
             }
         }
@@ -75,7 +75,7 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
                         through,
                         into,
                         face: Face::Rear,
-                        holes: spaced(u.origin[0] + Um(p.thickness.0 / 2), start, end),
+                        holes: spaced(u.origin[0] + Um(u.size[0].0 / 2), start, end),
                     });
                 }
             }
@@ -87,7 +87,7 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
         .enumerate()
         .filter(|(_, v)| v.role == Role::Upright)
     {
-        let x = u.origin[0] + Um(p.thickness.0 / 2);
+        let x = u.origin[0] + Um(u.size[0].0 / 2);
         for (through, face) in [
             (0, Face::Underside),
             (p.bays as usize + 2, Face::Upper),
@@ -96,7 +96,7 @@ pub fn joints(p: &Project, parts: &[Panel]) -> Vec<Joint> {
             let (first, last) = if matches!(face, Face::Rear) {
                 (mm(70), p.height - mm(70))
             } else {
-                (mm(40), p.depth - p.thickness - mm(40))
+                (mm(40), parts[0].size[2] - mm(40))
             };
             let gaps = ((last - first).0 + 239999) / 240000;
             let holes = (0..=gaps)

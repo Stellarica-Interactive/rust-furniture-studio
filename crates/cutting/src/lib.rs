@@ -74,7 +74,39 @@ fn enumerate(parts: &[Panel], seq: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
         seq.pop();
     }
 }
+/// Pack each board specification independently, keeping the original part IDs.
 pub fn optimize(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
+    if p.boards.is_empty() {
+        return pack_stock(p, parts);
+    }
+    let mut batches: Vec<(Board, Vec<usize>)> = vec![];
+    for (i, b) in parts.iter().enumerate() {
+        let board = p.panel_board(b);
+        if let Some((_, ids)) = batches.iter_mut().find(|(k, _)| *k == board) {
+            ids.push(i)
+        } else {
+            batches.push((board, vec![i]));
+        }
+    }
+    let mut result = Layout {
+        placements: vec![],
+        sheets: 0,
+        waste_um2: 0,
+    };
+    for (_, ids) in batches {
+        let subset: Vec<_> = ids.iter().map(|&i| parts[i].clone()).collect();
+        let plan = pack_stock(p, &subset)?;
+        for mut v in plan.placements {
+            v.part = ids[v.part];
+            v.sheet += result.sheets;
+            result.placements.push(v);
+        }
+        result.sheets += plan.sheets;
+        result.waste_um2 += plan.waste_um2;
+    }
+    Ok(result)
+}
+fn pack_stock(p: &Project, parts: &[Panel]) -> Result<Layout, String> {
     if parts.is_empty() || parts.len() > MAX_PARTS {
         return Err("Expected 1–128 cabinet panels".into());
     }

@@ -1,9 +1,10 @@
 pub use joinery::{FASTENER, HEAD_RADIUS, PLATE_OFFSETS, PLATE_RADIUS};
+pub use materials;
 use model::*;
 pub struct Plan {
     pub project: Project,
     pub parts: Vec<Panel>,
-    pub stock: materials::Stock,
+    pub stock_ids: Vec<usize>,
     pub quote: supplier::Quote,
     pub layout: cutting::Layout,
     pub graph: assembly::Graph,
@@ -14,9 +15,23 @@ pub struct Plan {
     pub brackets: usize,
     pub swing_limit: u8,
 }
+impl Plan {
+    pub fn stock(&self, part: usize) -> &materials::Stock {
+        &self.quote.items[self.stock_ids[part]].stock
+    }
+    pub fn sheet_stock(&self, sheet: usize) -> &materials::Stock {
+        let v = self
+            .layout
+            .placements
+            .iter()
+            .find(|v| v.sheet == sheet)
+            .expect("planned sheet has placements");
+        self.stock(v.part)
+    }
+}
 pub fn plan(p: &Project) -> Result<Plan, String> {
     let parts = constraints::solve(p)?;
-    let stock = materials::stock(p)?;
+
     let mut graph = assembly::build(&parts, joinery::joints(p, &parts))?;
     let swing_limit = configure_handles(p, &parts, &mut graph)?;
     let manual = instructions::generate(&parts, &graph);
@@ -34,7 +49,39 @@ pub fn plan(p: &Project) -> Result<Plan, String> {
         .filter_map(|s| s.fittings.as_ref())
         .map(|f| f.stations.len())
         .sum();
-    let mut quote = supplier::quote(p, &stock, layout.sheets, screws)?;
+    let mut items: Vec<supplier::Purchase> = vec![];
+    let mut stock_ids = vec![0; parts.len()];
+    let mut notes = vec![];
+    for b in &parts {
+        let board = p.panel_board(b);
+        if !items.iter().any(|it| it.stock.board == board) {
+            items.push(supplier::Purchase {
+                stock: materials::resolve(p, board)?,
+                sheets: 0,
+                area_um2: 0,
+                cents: None,
+            });
+        }
+    }
+    let mut counted = vec![false; layout.sheets];
+    for v in &layout.placements {
+        let b = &parts[v.part];
+        let board = p.panel_board(b);
+        let id = items
+            .iter()
+            .position(|it| it.stock.board == board)
+            .expect("registered stock");
+        stock_ids[v.part] = id;
+        let item = &mut items[id];
+        let [w, h] = b.blank();
+        supplier::check_piece(&item.stock, &b.name, [w, h], &mut notes)?;
+        item.area_um2 += (w.0 * h.0) as u64;
+        if !counted[v.sheet] {
+            item.sheets += 1;
+            counted[v.sheet] = true;
+        }
+    }
+    let mut quote = supplier::quote(p, items, screws, notes)?;
     quote.cents += kits as u64 * u64::from(p.kit_cents);
     if let Some(c) = &p.cabinet {
         quote.cents += brackets as u64 * u64::from(c.bracket_cents);
@@ -42,7 +89,7 @@ pub fn plan(p: &Project) -> Result<Plan, String> {
     Ok(Plan {
         project: p.clone(),
         parts,
-        stock,
+        stock_ids,
         quote,
         layout,
         graph,
@@ -92,7 +139,10 @@ fn configure_handles(
                 && b.origin[1] < c.origin[1] + c.size[1]
                 && c.origin[1] < b.origin[1] + b.size[1]
         }) {
-            limit = limit.min(f.pull.shared_limit(f.pivot_x - b.origin[0]));
+            limit = limit.min(
+                f.pull
+                    .shared_limit(f.pivot_x - b.origin[0], parts[f.support].size[0]),
+            );
         }
     }
     if limit == 0 {

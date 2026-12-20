@@ -397,6 +397,16 @@ impl Studio {
             self.selected = geometry::pick(&blocks, o, dir);
         }
         if let Some(state) = frame.wgpu_render_state() {
+            let finishes: Vec<_> = a
+                .quote
+                .items
+                .iter()
+                .map(|item| {
+                    let s = &item.stock;
+                    let [r, g, b] = s.color;
+                    [r, g, b, s.pattern as u8 as f32 + s.roughness]
+                })
+                .collect();
             renderer::draw(
                 ui,
                 rect,
@@ -407,8 +417,8 @@ impl Studio {
                     blocks: &blocks,
                     heads: &heads,
                     selected: self.selected,
-                    color: a.stock.color,
-                    roughness: a.stock.roughness,
+                    finishes: &finishes,
+                    stock_ids: &a.stock_ids,
                     wire: self.wire,
                     floor: -size.y * 0.5 - 0.002,
                 },

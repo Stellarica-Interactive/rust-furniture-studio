@@ -26,7 +26,8 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
     fs::create_dir(dir)?;
     let p = &a.project;
     save(&dir.join("project.json"), p)?;
-    let mut cuts = String::from("panel,grain_mm,cross_mm,thickness_mm,sheet,x_mm,y_mm\n");
+    let mut cuts =
+        String::from("panel,grain_mm,cross_mm,thickness_mm,sheet,x_mm,y_mm,stock_id,material\n");
     let mut drill = String::from(
         "step,through,into,face,x_from_cabinet_left_mm,from_front_or_back_panel_bottom_mm\n",
     );
@@ -41,30 +42,110 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
             p.depth
         ),
         format!(
-            "{} sheets of {}   /   {} x {}   /   kerf {}",
-            a.layout.sheets, a.stock.description, p.sheet[0], p.sheet[1], p.kerf
+            "{} planning sheets   /   {} x {}   /   kerf {}",
+            a.layout.sheets, p.sheet[0], p.sheet[1], p.kerf
         ),
         format!("{} x {}", a.screws, FASTENER),
         format!("Tools: {}", a.manual.tools.join(", ")),
         "Cut schedule    /    grain x cross in mm    /    X,Y from sheet top left".into(),
     ];
+    let mut order = String::new();
+    let mut request = String::from(
+        "\u{feff}Fornecedor;Material;Espessura_mm;Orla;Comprimento_mm;Largura_mm;Quantidade;Pecas;EUR_m2_IVA;Produto\n",
+    );
+    for (id, it) in a.quote.items.iter().enumerate() {
+        let stock = &it.stock;
+        let board = stock.board;
+        let source = it.source(p);
+        let url = stock.vendor.url(board.thickness);
+        let rate = stock
+            .rate
+            .map(|r| format!("{},{:02}", r / 100, r % 100))
+            .unwrap_or_default();
+        let name = manufacturing::materials::sample(board.decor)
+            .map_or_else(|| format!("{:?} plywood", p.finish), |s| s.name.to_owned());
+        let edge = if board.edged { "4 lados" } else { "Sem orla" };
+        let mut groups = std::collections::BTreeMap::new();
+        for (i, b) in a
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| a.stock_ids[*i] == id)
+        {
+            groups
+                .entry(b.blank())
+                .or_insert_with(Vec::new)
+                .push(&a.parts[i].name[..]);
+        }
+        let decimal = |t: Um| t.to_string().replace('.', ",");
+        for ([w, h], names) in groups {
+            request.push_str(&format!(
+                "\"{}\";{name};{};{edge};{};{};{};{};{rate};{url}\n",
+                source.replace('"', "\"\""),
+                decimal(board.thickness),
+                decimal(w),
+                decimal(h),
+                names.len(),
+                names.join(" + ")
+            ));
+        }
+        let label = format!("M{}  {} / {}", id + 1, source, stock.description);
+        first.push(label.clone());
+        let basis = if url.is_empty() {
+            format!(
+                "{} sheets / {}",
+                it.sheets,
+                if board.thickness == p.thickness {
+                    format!("{} @ {} cents", p.sku, p.sheet_cents)
+                } else {
+                    "custom plywood".into()
+                }
+            )
+        } else {
+            format!(
+                "{:.4} m²  {}\n{}",
+                it.area_um2 as f64 / 1e12,
+                if rate.is_empty() {
+                    String::new()
+                } else {
+                    format!("@ {rate} EUR/m² IVA incl.")
+                },
+                url
+            )
+        };
+        order.push_str(&format!("{label}   {}\n{basis}\n", it.price()));
+    }
+    fs::write(dir.join("pedido-pt.csv"), request)?;
+    for note in &a.quote.notes {
+        first.push(note.clone());
+        order.push_str(&format!("{note}\n"));
+    }
+    let total = if a.quote.pending {
+        "Priced subtotal (quotes pending)"
+    } else {
+        "Estimated total"
+    };
     for v in &a.layout.placements {
         let b = &a.parts[v.part];
         let [w, h] = b.blank();
         cuts.push_str(&format!(
-            "{},{w},{h},{},{},{},{}\n",
+            "{},{w},{h},{},{},{},{},M{},{}\n",
             b.name,
-            p.thickness,
+            a.stock(v.part).board.thickness,
             v.sheet + 1,
             v.x,
-            v.y
+            v.y,
+            a.stock_ids[v.part] + 1,
+            a.stock(v.part).description
         ));
         first.push(format!(
-            "Sheet {}    {:12}   {w} x {h}    at {}, {}",
+            "Sheet {}    {:12}   {w} x {h}    at {}, {}    M{}    {} mm",
             v.sheet + 1,
             b.name,
             v.x,
-            v.y
+            v.y,
+            a.stock_ids[v.part] + 1,
+            a.stock(v.part).board.thickness
         ))
     }
     first.extend([
@@ -174,12 +255,10 @@ pub fn export(dir: &Path, a: &Plan) -> Result<()> {
     fs::write(
         dir.join("order.txt"),
         format!(
-            "{}\n{} sheets {} x {} mm @ {} cents\n{} x {} @ {} cents\n{} door kits ({} hinges in total, one pull per door and fixings) @ {} cents\n{} angle brackets with fixings @ {} cents\nTotal {} cents\n{handle_list}",
-            a.quote.item,
+            "{order}\n{} planning sheets {} x {} mm\n{} x {} @ {} cents\n{} door kits ({} hinges in total, one pull per door and fixings) @ {} cents\n{} angle brackets with fixings @ {} cents\n{total} {} cents\n{handle_list}",
             a.layout.sheets,
             p.sheet[0],
             p.sheet[1],
-            p.sheet_cents,
             a.screws,
             FASTENER,
             p.screw_cents,
@@ -204,7 +283,9 @@ fn pdf(pages: Vec<Vec<String>>, a: &Plan, diagrams: &[Option<usize>]) -> Vec<u8>
     let tree = Ref::new(2);
     let font = Ref::new(3);
     doc.catalog(Ref::new(1)).pages(tree);
-    doc.type1_font(font).base_font(Name(b"Helvetica"));
+    doc.type1_font(font)
+        .base_font(Name(b"Helvetica"))
+        .encoding_predefined(Name(b"WinAnsiEncoding"));
     let ids: Vec<_> = (0..pages.len())
         .map(|i| Ref::new(4 + i as i32 * 2))
         .collect();
@@ -239,7 +320,10 @@ fn pdf(pages: Vec<Vec<String>>, a: &Plan, diagrams: &[Option<usize>]) -> Vec<u8>
             c.begin_text()
                 .set_font(Name(b"F"), size)
                 .next_line(46., baseline)
-                .show(Str(line.as_bytes()))
+                .show(Str(&line
+                    .chars()
+                    .map(|c| u8::try_from(c).unwrap_or(b'?'))
+                    .collect::<Vec<_>>()))
                 .end_text();
         }
         // Every fastened step has a single through panel, with coordinates in the
@@ -318,10 +402,14 @@ fn drawing(dir: &Path, a: &Plan, sheet: usize) -> Result<()> {
                     .set("font-size", 20),
             )
             .add(
-                Text::new(format!("{l} x {d}"))
-                    .set("x", (x + mm(10)).to_string())
-                    .set("y", (y + mm(52)).to_string())
-                    .set("font-size", 14),
+                Text::new(format!(
+                    "{l} x {d} · M{} · {} mm",
+                    a.stock_ids[v.part] + 1,
+                    a.stock(v.part).board.thickness
+                ))
+                .set("x", (x + mm(10)).to_string())
+                .set("y", (y + mm(52)).to_string())
+                .set("font-size", 14),
             );
         let pt = |u: Um, v: Um| Point::new(u.0 as f64 / 1000., (h - v).0 as f64 / 1000., 0.);
         let corners = [
@@ -336,7 +424,7 @@ fn drawing(dir: &Path, a: &Plan, sheet: usize) -> Result<()> {
                 edge[0].clone(),
                 edge[1].clone(),
             )));
-            e.common.layer = b.name.replace(' ', "_");
+            e.common.layer = format!("M{}_{}", a.stock_ids[v.part] + 1, b.name.replace(' ', "_"));
             cad.add_entity(e);
         }
     }

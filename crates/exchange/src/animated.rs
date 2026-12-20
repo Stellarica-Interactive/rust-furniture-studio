@@ -54,7 +54,13 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
         }
         let [x, y, z] = b.origin.map(m);
         let [w, h, d] = b.size.map(m);
-        let mut panel = json!({"mesh":0,"name":b.name,"translation":[x,y,z],"scale":[w,h,d]});
+        let stock = a.stock_ids[s.part];
+        let mesh = if stock == 0 {
+            0
+        } else {
+            (if a.kits > 0 { 10 } else { 3 }) + stock - 1
+        };
+        let mut panel = json!({"mesh":mesh,"name":b.name,"translation":[x,y,z],"scale":[w,h,d]});
         let Some(f) = &s.fittings else {
             roots.push(push(&mut nodes, panel));
             continue;
@@ -163,24 +169,38 @@ pub(super) fn encode(a: &Plan, mut bytes: Vec<u8>, m: fn(Um) -> f64) -> Result<V
         channels.push(json!({"sampler":samplers.len(),"target":{"node":pivot,"path":"rotation"}}));
         samplers.push(json!({"input":2,"output":view,"interpolation":"LINEAR"}));
     }
-    let meshes = fasteners::meshes(&mut bytes, &mut views, &mut accessors, a.kits > 0);
-    let [r, g, b] = a.stock.color;
+    let mut meshes = fasteners::meshes(&mut bytes, &mut views, &mut accessors, a.kits > 0);
+    let material = |id: usize| {
+        let stock = &a.quote.items[id].stock;
+        let [r, g, b] = stock.color;
+        json!({"name":stock.description,"pbrMetallicRoughness":{"baseColorFactor":[r,g,b,1.0],"metallicFactor":0.0,"roughnessFactor":stock.roughness}})
+    };
+    for i in 1..a.quote.items.len() {
+        let mut mesh = meshes[0].clone();
+        mesh["primitives"][0]["material"] = json!(5 + i);
+        meshes.push(mesh);
+    }
     let animations = if channels.is_empty() {
         vec![]
     } else {
         vec![json!({"name":"Open and close","channels":channels,"samplers":samplers})]
     };
-    let root: gltf_json::Root = serde_json::from_value(json!({
+    let mut root = json!({
     "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":roots}],"nodes":nodes,"animations":animations,
     "buffers":[{"byteLength":bytes.len(),"uri":format!("data:application/octet-stream;base64,{}",BASE64_STANDARD.encode(bytes))}],
     "bufferViews":views,"accessors":accessors,
-    "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[r,g,b,1.0],"metallicFactor":0.0,"roughnessFactor":a.stock.roughness}},
+    "materials":[material(0),
     {"pbrMetallicRoughness":{"baseColorFactor":[1.,0.59,0.13,1.],"metallicFactor":0.7,"roughnessFactor":0.3}},
     {"name":"Steel","pbrMetallicRoughness":{"baseColorFactor":[0.56,0.61,0.65,1.],"metallicFactor":0.82,"roughnessFactor":0.32}},
     {"name":"Drive recess","pbrMetallicRoughness":{"baseColorFactor":[0.02,0.02,0.02,1.],"metallicFactor":0.2,"roughnessFactor":0.6}},
     {"name":"Nickel","pbrMetallicRoughness":{"baseColorFactor":[0.72,0.73,0.71,1.],"metallicFactor":0.82,"roughnessFactor":0.3}},
     {"name":"Black","pbrMetallicRoughness":{"baseColorFactor":[0.035,0.035,0.035,1.],"metallicFactor":0.45,"roughnessFactor":0.42}}],
     "meshes":meshes
-    }))?;
+    });
+    root["materials"]
+        .as_array_mut()
+        .unwrap()
+        .extend((1..a.quote.items.len()).map(material));
+    let root: gltf_json::Root = serde_json::from_value(root)?;
     Ok(serde_json::to_vec_pretty(&root)?)
 }

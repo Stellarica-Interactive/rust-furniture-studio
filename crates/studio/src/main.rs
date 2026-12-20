@@ -1,3 +1,4 @@
+mod boards;
 mod layout;
 mod preview;
 use eframe::egui::{self, *};
@@ -133,6 +134,7 @@ impl Swing {
 }
 struct Studio {
     inspection: preview::Inspection,
+    picker: boards::Picker,
     editor: layout::Editor,
     other: Option<Project>,
     p: Project,
@@ -181,6 +183,7 @@ impl Studio {
     fn new(p: Project) -> Self {
         Self {
             inspection: Default::default(),
+            picker: Default::default(),
             editor: Default::default(),
             other: None,
             job: plan(&p),
@@ -306,84 +309,101 @@ impl Studio {
         }
         let mut old = self.p.clone();
         let p = &mut self.p;
-        if cabinet {
-            self.editor.controls(ui, p);
-        }
-        heading(ui, "DIMENSIONS");
-        Grid::new("size")
-            .min_col_width(102.)
-            .spacing([8., 7.])
-            .show(ui, |ui| {
-                dimension(ui, "Width", &mut p.width);
-                dimension(ui, "Height", &mut p.height);
-                dimension(ui, "Depth", &mut p.depth);
-                if !cabinet {
-                    ui.label("Bays");
-                    ui.add(Slider::new(&mut p.bays, 1..=6));
-                    ui.end_row();
-                }
-                dimension(ui, "Plywood", &mut p.thickness);
-            });
-        heading(ui, "VENEER");
         ui.horizontal(|ui| {
-            for f in [Finish::Oak, Finish::Walnut, Finish::Birch, Finish::Ivory] {
-                ui.selectable_value(&mut p.finish, f, format!("{f:?}"));
+            ui.selectable_value(&mut self.picker.open, false, "Layout");
+            if ui
+                .selectable_value(&mut self.picker.open, true, "Materials & thickness")
+                .clicked()
+            {
+                self.editor.large = false;
             }
         });
-        if !cabinet {
-            heading(ui, "DOORS   /   HINGE SIDE");
-            let bays = p.bays as usize;
-            p.doors[bays..].fill(None);
-            ui.horizontal(|ui| {
-                if ui.button("Add all doors").clicked() {
-                    for (i, d) in p.doors[..bays].iter_mut().enumerate() {
-                        *d = Some(if i * 2 < bays {
-                            Hand::Left
-                        } else {
-                            Hand::Right
-                        });
+        if self.picker.open {
+            self.picker.show(ui, p);
+        } else {
+            if cabinet {
+                self.editor.controls(ui, p);
+            }
+            heading(ui, "DIMENSIONS");
+            Grid::new("size")
+                .min_col_width(102.)
+                .spacing([8., 7.])
+                .show(ui, |ui| {
+                    dimension(ui, "Width", &mut p.width);
+                    dimension(ui, "Height", &mut p.height);
+                    dimension(ui, "Depth", &mut p.depth);
+                    if !cabinet {
+                        ui.label("Bays");
+                        ui.add(Slider::new(&mut p.bays, 1..=6));
+                        ui.end_row();
                     }
-                }
-                if ui.button("Remove all").clicked() {
-                    p.doors.fill(None)
-                }
-            });
-            for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                    if p.boards.is_empty() {
+                        dimension(ui, "Plywood", &mut p.thickness);
+                    }
+                });
+            if p.boards.is_empty() {
+                heading(ui, "VENEER");
                 ui.horizontal(|ui| {
-                    ui.label(format!("Bay {}", i + 1));
-                    ui.selectable_value(d, None, "None");
-                    ui.selectable_value(d, Some(Hand::Left), "Left");
-                    ui.selectable_value(d, Some(Hand::Right), "Right");
+                    for f in [Finish::Oak, Finish::Walnut, Finish::Birch, Finish::Ivory] {
+                        ui.selectable_value(&mut p.finish, f, format!("{f:?}"));
+                    }
                 });
             }
-        }
-        if cabinet || p.doors.iter().any(Option::is_some) {
-            heading(ui, "DOOR HANDLES");
-            ui.push_id("default handle", |ui| handle_controls(ui, &mut p.handle));
-            heading(ui, "ART DECO   /   BRASS");
-            ui.horizontal_wrapped(|ui| {
-                for style in [
-                    Ornament::Plain,
-                    Ornament::Sunburst,
-                    Ornament::Chevron,
-                    Ornament::Skyline,
-                ] {
-                    ui.selectable_value(&mut p.ornament, style, format!("{style:?}"));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Door kit");
-                ui.add(DragValue::new(&mut p.kit_cents).suffix(" cents"));
-            });
-            ui.small("All hinges, pull and fixings per door.");
-            if let Some(c) = &mut p.cabinet {
+            if !cabinet {
+                heading(ui, "DOORS   /   HINGE SIDE");
+                let bays = p.bays as usize;
+                p.doors[bays..].fill(None);
                 ui.horizontal(|ui| {
-                    ui.label("Per bracket");
-                    ui.add(DragValue::new(&mut c.bracket_cents).suffix(" cents"));
+                    if ui.button("Add all doors").clicked() {
+                        for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                            *d = Some(if i * 2 < bays {
+                                Hand::Left
+                            } else {
+                                Hand::Right
+                            });
+                        }
+                    }
+                    if ui.button("Remove all").clicked() {
+                        p.doors.fill(None)
+                    }
                 });
+                for (i, d) in p.doors[..bays].iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Bay {}", i + 1));
+                        ui.selectable_value(d, None, "None");
+                        ui.selectable_value(d, Some(Hand::Left), "Left");
+                        ui.selectable_value(d, Some(Hand::Right), "Right");
+                    });
+                }
+            }
+            if cabinet || p.doors.iter().any(Option::is_some) {
+                heading(ui, "DOOR HANDLES");
+                ui.push_id("default handle", |ui| handle_controls(ui, &mut p.handle));
+                heading(ui, "ART DECO   /   BRASS");
+                ui.horizontal_wrapped(|ui| {
+                    for style in [
+                        Ornament::Plain,
+                        Ornament::Sunburst,
+                        Ornament::Chevron,
+                        Ornament::Skyline,
+                    ] {
+                        ui.selectable_value(&mut p.ornament, style, format!("{style:?}"));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Door kit");
+                    ui.add(DragValue::new(&mut p.kit_cents).suffix(" cents"));
+                });
+                ui.small("All hinges, pull and fixings per door.");
+                if let Some(c) = &mut p.cabinet {
+                    ui.horizontal(|ui| {
+                        ui.label("Per bracket");
+                        ui.add(DragValue::new(&mut c.bracket_cents).suffix(" cents"));
+                    });
+                }
             }
         }
-        heading(ui, "SHEET STOCK");
+        heading(ui, "PLANNING SHEET");
         Grid::new("stock")
             .min_col_width(102.)
             .spacing([8., 7.])
@@ -393,10 +413,7 @@ impl Studio {
                 dimension(ui, "Saw kerf", &mut p.kerf);
             });
         if p.thickness != old.thickness || p.finish != old.finish || p.sheet != old.sheet {
-            if old.supplier == "Local"
-                && (old.sku == format!("PLY-{:?}-{}", old.finish, old.thickness).to_uppercase()
-                    || old.sku == "PLY-OAK-18")
-            {
+            if old.supplier == "Local" && old.sku.starts_with("PLY-") {
                 p.sku = format!("PLY-{:?}-{}", p.finish, p.thickness).to_uppercase();
             } else {
                 p.sku.clear();
@@ -404,24 +421,32 @@ impl Studio {
         }
         heading(ui, "PURCHASING");
         ui.set_max_width(235.);
-        if ui.button("Import supplier quote…").clicked()
-            && let Some(path) = FileDialog::new()
-                .add_filter("Supplier offer", &["json"])
-                .pick_file()
-        {
-            match exchange::apply_offer(&path, p) {
-                Ok(updated) => *p = updated,
-                Err(e) => self.status = format!("Offer rejected: {e}"),
+        let local = p.boards.is_empty()
+            || p.board(model::Group::Case).decor == Decor::Local
+            || p.boards.values().any(|b| b.decor == Decor::Local);
+        if local {
+            if p.boards.is_empty()
+                && ui.button("Import supplier quote…").clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("Supplier offer", &["json"])
+                    .pick_file()
+            {
+                match exchange::apply_offer(&path, p) {
+                    Ok(updated) => *p = updated,
+                    Err(e) => self.status = format!("Offer rejected: {e}"),
+                }
             }
+            ui.label("Supplier");
+            ui.text_edit_singleline(&mut p.supplier);
+            ui.label("Stock code");
+            ui.text_edit_singleline(&mut p.sku);
         }
-        ui.label("Supplier");
-        ui.text_edit_singleline(&mut p.supplier);
-        ui.label("Stock code");
-        ui.text_edit_singleline(&mut p.sku);
         Grid::new("prices").min_col_width(102.).show(ui, |ui| {
-            ui.label("Per sheet");
-            ui.add(DragValue::new(&mut p.sheet_cents).suffix(" cents"));
-            ui.end_row();
+            if local {
+                ui.label("Per sheet");
+                ui.add(DragValue::new(&mut p.sheet_cents).suffix(" cents"));
+                ui.end_row();
+            }
             ui.label("Per screw");
             ui.add(DragValue::new(&mut p.screw_cents).suffix(" cents"));
             ui.end_row();
@@ -439,7 +464,12 @@ impl Studio {
             self.sheet = 0;
             self.playing = false;
             self.status.clear();
-            if old.bays != p.bays || old.doors != p.doors || old.cabinet != p.cabinet {
+            if old.bays != p.bays
+                || old.doors != p.doors
+                || old.cabinet != p.cabinet
+                || old.sheet != p.sheet
+                || old.board(model::Group::Back) != p.board(model::Group::Back)
+            {
                 self.inspection = Default::default();
                 self.swing = Swing::default();
                 self.hidden.fill(false);
@@ -447,21 +477,39 @@ impl Studio {
             }
         }
         if let Ok(a) = &self.job {
-            heading(ui, "ORDER ESTIMATE");
+            heading(
+                ui,
+                if a.quote.pending {
+                    "PRICED SUBTOTAL · QUOTES PENDING"
+                } else {
+                    "ORDER ESTIMATE"
+                },
+            );
+            for (i, item) in a.quote.items.iter().enumerate() {
+                ui.strong(format!("M{} · {}", i + 1, item.stock.description));
+                ui.small(format!(
+                    "{:.3} m² · {}",
+                    item.area_um2 as f64 / 1e12,
+                    item.price()
+                ));
+            }
+            for note in &a.quote.notes {
+                ui.small(note);
+            }
             ui.label(format!(
                 "{} sheets    /    {} screws",
                 a.layout.sheets, a.screws
             ));
             ui.label(
                 RichText::new(format!(
-                    "{}.{:02}",
+                    "€{}.{:02}",
                     a.quote.cents / 100,
                     a.quote.cents % 100
                 ))
                 .strong()
                 .size(23.),
             );
-            ui.small("Sample prices. Confirm stock and rates.");
+            ui.small("Offline estimate · Check rates and stock. Delivery excluded.");
         }
     }
     fn parts(&mut self, ui: &mut Ui) {
@@ -489,6 +537,8 @@ impl Studio {
                 }
             });
             ui.monospace(format!("{w} × {h}"));
+            let stock = a.stock(i);
+            ui.small(format!("M{} · {}", a.stock_ids[i] + 1, stock.description));
         }
         heading(ui, "HARDWARE");
         ui.label(format!("{} × {}", a.screws, manufacturing::FASTENER));
@@ -537,6 +587,7 @@ impl Studio {
                 ui.selectable_value(&mut self.sheet, i, (i + 1).to_string());
             }
         });
+        ui.strong(&a.sheet_stock(self.sheet).description);
         ui.label(format!(
             "Grain →    /    {:.3} m² unused incl. kerf across all sheets",
             a.layout.waste_um2 as f64 / 1e12
@@ -591,7 +642,7 @@ impl eframe::App for Studio {
  if self.status.is_empty(){ui.small("LOCAL    /    Millimetres      •      Drag to orbit      •      Scroll to zoom      •      Click a panel to inspect");}else{ui.label(&self.status);}
  });});
         egui::Panel::left("settings")
-            .exact_size(267.)
+            .exact_size(if self.picker.open { 320. } else { 267. })
             .show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| self.properties(ui))
             });
