@@ -1,0 +1,22 @@
+[package]
+name = "manufacturing"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+constraints.workspace = true
+model.workspace = true
+materials.workspace = true
+supplier.workspace = true
+cutting.workspace = true
+joinery.workspace = true
+assembly.workspace = true
+instructions.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[bench]]
+name = "planning"
+harness = false

@@ -1,0 +1,9 @@
+{
+  "supplier": "Example Timber",
+  "sku": "OAK-18-2500",
+  "thickness": 18000,
+  "sheet": [2500000, 1250000],
+  "finish": "Oak",
+  "sheet_cents": 8750,
+  "screw_cents": 7
+}

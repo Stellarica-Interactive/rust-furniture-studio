@@ -1,0 +1,12 @@
+[package]
+name = "renderer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+geometry.workspace = true
+glam.workspace = true
+egui-wgpu.workspace = true
+bytemuck.workspace = true
+egui = "0.38"

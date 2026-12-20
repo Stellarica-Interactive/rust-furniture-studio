@@ -1,0 +1,12 @@
+[package]
+name = "cli"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+model.workspace = true
+manufacturing.workspace = true
+exchange.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "width": 1400000,
+  "height": 460000,
+  "depth": 400000,
+  "bays": 3,
+  "thickness": 18000,
+  "kerf": 3200,
+  "sheet": [
+    2440000,
+    1220000
+  ],
+  "finish": "Oak",
+  "supplier": "Local",
+  "sku": "PLY-OAK-18",
+  "sheet_cents": 9500,
+  "screw_cents": 8
+}

@@ -1,0 +1,10 @@
+[package]
+name = "supplier"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+materials.workspace = true
+model.workspace = true
+serde.workspace = true

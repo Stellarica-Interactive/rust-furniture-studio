@@ -1,0 +1,10 @@
+[package]
+name = "cutting"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+model.workspace = true
+rayon.workspace = true
+geo.workspace = true

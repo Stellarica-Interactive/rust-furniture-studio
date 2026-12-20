@@ -1,0 +1,10 @@
+[package]
+name = "geometry"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+model.workspace = true
+glam.workspace = true
+parry3d.workspace = true

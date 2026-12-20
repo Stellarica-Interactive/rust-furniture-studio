@@ -1,0 +1,20 @@
+[package]
+name = "exchange"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+supplier.workspace = true
+manufacturing.workspace = true
+model.workspace = true
+serde_json.workspace = true
+pdf-writer.workspace = true
+dxf.workspace = true
+svg.workspace = true
+gltf-json.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+

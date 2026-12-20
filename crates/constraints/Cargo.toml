@@ -1,0 +1,9 @@
+[package]
+name = "constraints"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+model.workspace = true
+materials.workspace = true

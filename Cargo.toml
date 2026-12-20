@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-2.0-only"
+version = "0.1.0"
+
+[profile.dev]
+debug = 0
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu","default_fonts","wayland","x11"] }
+egui-wgpu = "0.38"
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.33"
+parry3d = "0.31"
+rayon = "1"
+geo = { version = "0.34", default-features = false }
+serde_json = "1"
+pdf-writer = "0.16"
+dxf = "0.6"
+svg = "0.18"
+gltf-json = { version = "1", features = ["names"] }
+base64 = "0.23"
+rfd = "0.18"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+proptest = "1"
+model = { path = "crates/model" }
+materials = { path = "crates/materials" }
+supplier = { path = "crates/supplier" }
+constraints = { path = "crates/constraints" }
+geometry = { path = "crates/geometry" }
+joinery = { path = "crates/joinery" }
+assembly = { path = "crates/assembly" }
+instructions = { path = "crates/instructions" }
+cutting = { path = "crates/cutting" }
+manufacturing = { path = "crates/manufacturing" }
+exchange = { path = "crates/exchange" }
+renderer = { path = "crates/renderer" }

@@ -1,0 +1,10 @@
+[package]
+name = "instructions"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+assembly.workspace = true
+model.workspace = true
+joinery.workspace = true

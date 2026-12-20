@@ -1,0 +1,27 @@
+use assembly::Graph;
+use model::*;
+pub struct Manual {
+    pub tools: Vec<&'static str>,
+    pub steps: Vec<String>,
+}
+pub fn generate(parts: &[Panel], graph: &Graph) -> Manual {
+    let mut tools = vec!["Tape", "Square", "Clamps", "Panel saw"];
+    if graph.steps.iter().any(|s| s.screws() > 0) {
+        tools.extend(["Drill", "Countersink", "Driver"])
+    }
+    let steps = graph
+        .steps
+        .iter()
+        .map(|s| {
+            let p = &parts[s.part];
+            let action = match p.role {
+                Role::Bottom => "Mark front and left. Support level with underside accessible.",
+                Role::Upright => "Clamp square, flush at front. Drive from below into lower edge.",
+                Role::Top => "Align flush with sides and front. Drive down into upright edges.",
+                Role::Back => "Square diagonals, clamp flush. Drive from rear into upright edges.",
+            };
+            format!("{} - {action} ({} screws)", p.name, s.screws())
+        })
+        .collect();
+    Manual { tools, steps }
+}
